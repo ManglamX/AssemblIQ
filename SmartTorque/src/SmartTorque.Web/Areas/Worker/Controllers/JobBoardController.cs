@@ -239,12 +239,24 @@ public class JobBoardController : Controller
                 .ThenInclude(t => t.Steps)
             .ToListAsync();
 
+        var productMappings = await _db.ProductAssemblyMappings
+            .AsNoTracking()
+            .Where(m => productIds.Contains(m.ProductId))
+            .ToListAsync();
+
+        var currentLineId = worker?.CurrentAssemblyLineId;
+        var currentStationId = worker?.WorkStationId;
+
         var cards = allJobs.Select(j =>
         {
             var unitsForJob = allJobUnits.Where(u => u.JobId == j.JobId).ToList();
             var sessionsForJob = jobSessions.Where(s => s.JobId == j.JobId).ToList();
 
             var jobComponents = productComponents.Where(pc => pc.ProductId == j.ProductId).ToList();
+            var allProductSteps = jobComponents
+                .SelectMany(c => c.Template != null ? c.Template.Steps : Enumerable.Empty<SmartTorque.Core.Entities.TemplateStep>())
+                .ToList();
+
             var jobScopedSteps = jobComponents
                 .Where(c => j.IsTemplateAllowed(c.TemplateId))
                 .SelectMany(c => c.Template != null ? c.Template.Steps : Enumerable.Empty<SmartTorque.Core.Entities.TemplateStep>())
@@ -253,14 +265,60 @@ public class JobBoardController : Controller
                 .Distinct()
                 .ToList();
 
-            int jobTotalSteps = jobScopedSteps.Count > 0 
-                ? jobScopedSteps.Count 
-                : (jobComponents.Sum(c => c.Template != null ? c.Template.Steps.Count : 0));
+            // Determine effective scoped steps for the worker's current Line/Station (or all job steps in Dept Mode)
+            List<int> effectiveScopedSteps = jobScopedSteps;
+            string? lineScopedSummary = null;
+            SmartTorque.Core.Entities.AssemblyLine? displayLine = j.AssemblyLine;
+            if (currentLineId.HasValue)
+            {
+                var lineIdVal = currentLineId.Value;
+                var mapping = currentStationId.HasValue
+                    ? productMappings.FirstOrDefault(m => m.ProductId == j.ProductId && m.AssemblyLineId == lineIdVal && m.WorkStationId == currentStationId.Value)
+                    : null;
+                mapping ??= productMappings.FirstOrDefault(m => m.ProductId == j.ProductId && m.AssemblyLineId == lineIdVal && m.WorkStationId == null);
 
-            var jobStepInstruments = jobComponents
-                .Where(c => j.IsTemplateAllowed(c.TemplateId))
-                .SelectMany(c => c.Template != null ? c.Template.Steps : Enumerable.Empty<SmartTorque.Core.Entities.TemplateStep>())
-                .Where(s => jobScopedSteps.Count == 0 || jobScopedSteps.Contains(s.TemplateStepId))
+                if (mapping != null)
+                {
+                    lineScopedSummary = mapping.ScopeSummary;
+                    displayLine = worker?.CurrentAssemblyLine ?? j.AssemblyLine;
+                    var mapTemplates = string.IsNullOrWhiteSpace(mapping.AllowedTemplateIds)
+                        ? new HashSet<int>()
+                        : mapping.AllowedTemplateIds.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(int.Parse).ToHashSet();
+                    var mapSteps = string.IsNullOrWhiteSpace(mapping.AllowedStepIds)
+                        ? new HashSet<int>()
+                        : mapping.AllowedStepIds.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(int.Parse).ToHashSet();
+
+                    effectiveScopedSteps = jobComponents
+                        .Where(c => j.IsTemplateAllowed(c.TemplateId) && (mapTemplates.Count == 0 || mapTemplates.Contains(c.TemplateId)))
+                        .SelectMany(c => c.Template != null ? c.Template.Steps : Enumerable.Empty<SmartTorque.Core.Entities.TemplateStep>())
+                        .Where(s => (jobScopedSteps.Count == 0 || jobScopedSteps.Contains(s.TemplateStepId)) && (mapSteps.Count == 0 || mapSteps.Contains(s.TemplateStepId)))
+                        .Select(s => s.TemplateStepId)
+                        .Distinct()
+                        .ToList();
+
+                    // Mapping exists for this line/station but yields 0 steps -> no work here
+                    if (effectiveScopedSteps.Count == 0)
+                    {
+                        return null;
+                    }
+                }
+                else
+                {
+                    // No mapping for this line/station: only visible here if explicitly assigned to this line.
+                    // Unmapped & unassigned jobs stay at Department Level (Department Mode only).
+                    if (!j.AssemblyLineId.HasValue || j.AssemblyLineId.Value != lineIdVal)
+                    {
+                        return null;
+                    }
+                }
+            }
+
+            int jobTotalSteps = effectiveScopedSteps.Count > 0
+                ? effectiveScopedSteps.Count
+                : allProductSteps.Count;
+
+            var jobStepInstruments = allProductSteps
+                .Where(s => effectiveScopedSteps.Count == 0 || effectiveScopedSteps.Contains(s.TemplateStepId))
                 .Select(s => s.Instrument)
                 .Distinct()
                 .ToList();
@@ -274,7 +332,7 @@ public class JobBoardController : Controller
                 var unitSessions = sessionsForJob.Where(s => s.UnitNo == u.UnitIndex).ToList();
                 var passedSteps = unitSessions
                     .SelectMany(s => s.Results)
-                    .Where(r => r.Result == StepResult.Pass && (jobScopedSteps.Count == 0 || jobScopedSteps.Contains(r.StepId)))
+                    .Where(r => r.Result == StepResult.Pass && (effectiveScopedSteps.Count == 0 || effectiveScopedSteps.Contains(r.StepId)))
                     .Select(r => r.StepId)
                     .Distinct()
                     .Count();
@@ -282,7 +340,7 @@ public class JobBoardController : Controller
                 var hasFail = unitSessions
                     .SelectMany(s => s.Results)
                     .Any(r => r.Result == StepResult.Fail &&
-                              (jobScopedSteps.Count == 0 || jobScopedSteps.Contains(r.StepId)) &&
+                              (effectiveScopedSteps.Count == 0 || effectiveScopedSteps.Contains(r.StepId)) &&
                               !unitSessions.SelectMany(s2 => s2.Results).Any(r2 => r2.StepId == r.StepId && r2.Result == StepResult.Pass));
 
                 var isUnitCompleted = u.Status == UnitAssemblyStatus.Completed || (!hasFail && passedSteps >= jobTotalSteps && jobTotalSteps > 0);
@@ -299,6 +357,13 @@ public class JobBoardController : Controller
             }).ToList();
 
             var completedCount = pendingUnitDtos.Count(u => u.Status == UnitAssemblyStatus.Completed);
+
+            // Hide job if all units' scoped work for this Line/Station (or overall in Dept Mode) is already completed
+            if (j.Quantity > 0 && completedCount >= j.Quantity)
+            {
+                return null;
+            }
+
             var effectiveQuantityCompleted = Math.Max(j.QuantityCompleted, completedCount);
 
             return new WorkerJobCardViewModel
@@ -307,9 +372,9 @@ public class JobBoardController : Controller
                 JobNo = j.JobNo,
                 ProductCode = j.Product.ProductCode,
                 ProductName = j.Product.ProductName,
-                AssemblyLineId = j.AssemblyLineId,
-                AssemblyCode = j.AssemblyLine?.AssemblyCode,
-                AssemblyName = j.AssemblyLine?.AssemblyName,
+                AssemblyLineId = displayLine?.AssemblyLineId ?? j.AssemblyLineId,
+                AssemblyCode = displayLine?.AssemblyCode ?? j.AssemblyLine?.AssemblyCode,
+                AssemblyName = displayLine?.AssemblyName ?? j.AssemblyLine?.AssemblyName,
                 EstimatedWorkload = j.EstimatedWorkload,
                 Priority = j.Priority,
                 PriorityLabel = j.Priority.ToString(),
@@ -317,7 +382,7 @@ public class JobBoardController : Controller
                 Status = j.Status,
                 Quantity = j.Quantity,
                 ScopeType = j.ScopeType,
-                ScopeSummary = j.ScopeSummary,
+                ScopeSummary = lineScopedSummary ?? j.ScopeSummary,
                 RequiredToolType = requiredToolType,
                 QuantityCompleted = effectiveQuantityCompleted,
                 CreatedAt = j.CreatedAt,
@@ -327,7 +392,7 @@ public class JobBoardController : Controller
                 IsAssignedToCurrentWorker = j.AssignedWorkerId == workerId,
                 PendingUnits = pendingUnitDtos
             };
-        }).ToList();
+        }).Where(c => c != null).Select(c => c!).ToList();
 
         var myJobsCount = cards.Count(c => c.IsAssignedToCurrentWorker);
         var openCount = cards.Count(c => c.IsOpen);
@@ -2053,6 +2118,28 @@ public class JobBoardController : Controller
 
         var stationSummary = mapping?.ScopeSummary ?? (worker?.WorkStation != null ? $"Station {worker.WorkStation.StationCode} Scope" : (mapping != null ? "Line Workflow" : null));
 
+        var linePresets = isDeptMode
+            ? await _db.ProductAssemblyMappings
+                .AsNoTracking()
+                .Include(m => m.AssemblyLine)
+                .Include(m => m.WorkStation)
+                .Where(m => m.ProductId == unit.Job.ProductId && m.AssemblyLine != null && m.AssemblyLine.IsActive)
+                .OrderBy(m => m.AssemblyLine!.AssemblyCode)
+                .ThenBy(m => m.WorkStationId)
+                .Select(m => new
+                {
+                    assemblyLineId = m.AssemblyLineId,
+                    lineCode = m.AssemblyLine!.AssemblyCode,
+                    lineName = m.AssemblyLine!.AssemblyName,
+                    stationCode = m.WorkStation != null ? m.WorkStation.StationCode : null,
+                    scopeType = (int)m.ScopeType,
+                    scopeSummary = m.ScopeSummary ?? (m.ScopeType == AllocationScopeType.FullProduct ? "Full Product" : $"{m.AssemblyLine!.AssemblyCode} Scope"),
+                    allowedTemplateIds = m.AllowedTemplateIds,
+                    allowedStepIds = m.AllowedStepIds
+                })
+                .ToListAsync()
+            : null;
+
         // Retrieve worker's active or last-used tools for pre-selection
         var activeSession = await _sessionService.GetActiveSessionForJobAsync(unit.JobId, workerId);
         int? activeTorqueId = activeSession?.TorqueDeviceId;
@@ -2086,6 +2173,7 @@ public class JobBoardController : Controller
                 isStationMode = currentStationId.HasValue,
                 isDeptMode = isDeptMode,
                 isMapped = mapping != null,
+                linePresets = linePresets,
                 mappedScopeType = (int)(mapping?.ScopeType ?? AllocationScopeType.FullProduct),
                 mappedScopeSummary = stationSummary,
                 mappedTemplateIds = mapping?.AllowedTemplateIds,
@@ -2118,6 +2206,7 @@ public class JobBoardController : Controller
             isStationMode = currentStationId.HasValue,
             isDeptMode = isDeptMode,
             isMapped = mapping != null,
+            linePresets = linePresets,
             mappedScopeType = (int)(mapping?.ScopeType ?? AllocationScopeType.FullProduct),
             mappedScopeSummary = stationSummary,
             mappedTemplateIds = mapping?.AllowedTemplateIds,
@@ -2495,6 +2584,28 @@ public class JobBoardController : Controller
 
         var stationSummary = mapping?.ScopeSummary ?? (worker?.WorkStation != null ? $"Station {worker.WorkStation.StationCode} Scope" : (mapping != null ? "Line Workflow" : null));
 
+        var linePresets = isDeptMode
+            ? await _db.ProductAssemblyMappings
+                .AsNoTracking()
+                .Include(m => m.AssemblyLine)
+                .Include(m => m.WorkStation)
+                .Where(m => m.ProductId == product.ProductId && m.AssemblyLine != null && m.AssemblyLine.IsActive)
+                .OrderBy(m => m.AssemblyLine!.AssemblyCode)
+                .ThenBy(m => m.WorkStationId)
+                .Select(m => new
+                {
+                    assemblyLineId = m.AssemblyLineId,
+                    lineCode = m.AssemblyLine!.AssemblyCode,
+                    lineName = m.AssemblyLine!.AssemblyName,
+                    stationCode = m.WorkStation != null ? m.WorkStation.StationCode : null,
+                    scopeType = (int)m.ScopeType,
+                    scopeSummary = m.ScopeSummary ?? (m.ScopeType == AllocationScopeType.FullProduct ? "Full Product" : $"{m.AssemblyLine!.AssemblyCode} Scope"),
+                    allowedTemplateIds = m.AllowedTemplateIds,
+                    allowedStepIds = m.AllowedStepIds
+                })
+                .ToListAsync()
+            : null;
+
         var lastSession = await _db.Sessions
             .Where(s => s.WorkerId == workerId && (s.TorqueDeviceId != null || s.VernierDeviceId != null))
             .OrderByDescending(s => s.SessionId)
@@ -2513,6 +2624,7 @@ public class JobBoardController : Controller
             isStationMode = currentStationId.HasValue,
             isDeptMode = isDeptMode,
             isMapped = mapping != null,
+            linePresets = linePresets,
             mappedScopeType = (int)(mapping?.ScopeType ?? AllocationScopeType.FullProduct),
             mappedScopeSummary = stationSummary,
             mappedTemplateIds = mapping?.AllowedTemplateIds,

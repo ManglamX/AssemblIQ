@@ -612,22 +612,24 @@ public class SessionService : ISessionService
             .OrderBy(d => d.DeviceId)
             .FirstOrDefaultAsync(ct);
 
-        // Check if an InProgress session already exists for this unit
+        // Check if an InProgress session already exists for this worker & unit
         var existingInProgress = await _db.Sessions
             .Include(s => s.ProductComponent)
                 .ThenInclude(c => c.Template)
                     .ThenInclude(t => t.Steps)
             .FirstOrDefaultAsync(s => s.JobId == jobId &&
+                                      s.WorkerId == workerId &&
                                       s.UnitNo == targetUnitNo &&
                                       s.ComponentInstanceNo == 1 &&
                                       s.Status != SessionStatus.Completed, ct);
 
-        // Check if a completed session already exists for this unit
+        // Check if a completed session already exists for this worker & unit
         var existingCompleted = await _db.Sessions
             .Include(s => s.ProductComponent)
                 .ThenInclude(c => c.Template)
                     .ThenInclude(t => t.Steps)
             .Where(s => s.JobId == jobId &&
+                        s.WorkerId == workerId &&
                         s.UnitNo == targetUnitNo &&
                         s.ComponentInstanceNo == 1 &&
                         s.Status == SessionStatus.Completed)
@@ -1254,12 +1256,21 @@ public class SessionService : ISessionService
             .Distinct()
             .ToList();
 
+        var execWorker = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == workerId, ct);
+        var workerScopedStepIds = await GetWorkerScopedStepIdsAsync(job, execWorker, job.Product.Components, ct);
+
         var currentComponent = job.Product.Components
             .First(c => c.ProductComponentId == session.ProductComponentId);
 
         var templateSteps = currentComponent.Template.Steps
-            .Where(s => job.IsStepAllowed(s.TemplateStepId))
+            .Where(s => job.IsStepAllowed(s.TemplateStepId) &&
+                        (workerScopedStepIds == null || workerScopedStepIds.Count == 0 || workerScopedStepIds.Contains(s.TemplateStepId)))
             .OrderBy(s => s.SequenceNo).ToList();
+
+        if (templateSteps.Count > 0 && !templateSteps.Any(s => s.SequenceNo == session.CurrentStepSequence))
+        {
+            session.CurrentStepSequence = templateSteps[0].SequenceNo;
+        }
 
         // Load all session results for this session
         var sessionResults = await _db.SessionResults
@@ -1442,6 +1453,43 @@ public class SessionService : ISessionService
         );
     }
 
+    private async Task<HashSet<int>?> GetWorkerScopedStepIdsAsync(
+        Job job,
+        ApplicationUser? worker,
+        IEnumerable<ProductComponent> components,
+        CancellationToken ct)
+    {
+        if (worker?.CurrentAssemblyLineId == null) return null;
+
+        var lineId = worker.CurrentAssemblyLineId.Value;
+        ProductAssemblyMapping? mapping = null;
+        if (worker.WorkStationId.HasValue)
+        {
+            mapping = await _db.ProductAssemblyMappings
+                .AsNoTracking()
+                .FirstOrDefaultAsync(m => m.ProductId == job.ProductId && m.AssemblyLineId == lineId && m.WorkStationId == worker.WorkStationId.Value, ct);
+        }
+        mapping ??= await _db.ProductAssemblyMappings
+            .AsNoTracking()
+            .FirstOrDefaultAsync(m => m.ProductId == job.ProductId && m.AssemblyLineId == lineId && m.WorkStationId == null, ct);
+
+        if (mapping == null) return null;
+
+        var mapTemplates = string.IsNullOrWhiteSpace(mapping.AllowedTemplateIds)
+            ? new HashSet<int>()
+            : mapping.AllowedTemplateIds.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(int.Parse).ToHashSet();
+        var mapSteps = string.IsNullOrWhiteSpace(mapping.AllowedStepIds)
+            ? new HashSet<int>()
+            : mapping.AllowedStepIds.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(int.Parse).ToHashSet();
+
+        return components
+            .Where(c => job.IsTemplateAllowed(c.TemplateId) && (mapTemplates.Count == 0 || mapTemplates.Contains(c.TemplateId)))
+            .SelectMany(c => c.Template?.Steps ?? Enumerable.Empty<TemplateStep>())
+            .Where(s => job.IsStepAllowed(s.TemplateStepId) && (mapSteps.Count == 0 || mapSteps.Contains(s.TemplateStepId)))
+            .Select(s => s.TemplateStepId)
+            .ToHashSet();
+    }
+
     public async Task<ReadingEvaluationResult> ProcessReadingAsync(ProcessReadingCommand command, CancellationToken ct = default)
     {
         Session? session = null;
@@ -1452,6 +1500,8 @@ public class SessionService : ISessionService
                 .Include(s => s.Job)
                     .ThenInclude(j => j.Product)
                         .ThenInclude(p => p.Components)
+                            .ThenInclude(c => c.Template)
+                                .ThenInclude(t => t.Steps)
                 .Include(s => s.ProductComponent)
                     .ThenInclude(c => c.Template)
                         .ThenInclude(t => t.Steps.OrderBy(st => st.SequenceNo))
@@ -1464,6 +1514,8 @@ public class SessionService : ISessionService
                 .Include(s => s.Job)
                     .ThenInclude(j => j.Product)
                         .ThenInclude(p => p.Components)
+                            .ThenInclude(c => c.Template)
+                                .ThenInclude(t => t.Steps)
                 .Include(s => s.ProductComponent)
                     .ThenInclude(c => c.Template)
                         .ThenInclude(t => t.Steps.OrderBy(st => st.SequenceNo))
@@ -1480,6 +1532,8 @@ public class SessionService : ISessionService
                 .Include(s => s.Job)
                     .ThenInclude(j => j.Product)
                         .ThenInclude(p => p.Components)
+                            .ThenInclude(c => c.Template)
+                                .ThenInclude(t => t.Steps)
                 .Include(s => s.ProductComponent)
                     .ThenInclude(c => c.Template)
                         .ThenInclude(t => t.Steps.OrderBy(st => st.SequenceNo))
@@ -1547,8 +1601,16 @@ public class SessionService : ISessionService
 
         // Deduplication disabled: every measurement is evaluated and recorded
 
+        var procWorker = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == session.WorkerId, ct);
+        var procScopedStepIds = await GetWorkerScopedStepIdsAsync(
+            session.Job,
+            procWorker,
+            session.Job.Product?.Components ?? Enumerable.Empty<ProductComponent>(),
+            ct);
+
         var steps = session.ProductComponent.Template.Steps
-            .Where(s => session.Job.IsStepAllowed(s.TemplateStepId))
+            .Where(s => session.Job.IsStepAllowed(s.TemplateStepId) &&
+                        (procScopedStepIds == null || procScopedStepIds.Count == 0 || procScopedStepIds.Contains(s.TemplateStepId)))
             .OrderBy(s => s.SequenceNo).ToList();
         var currentStep = steps.FirstOrDefault(s => s.SequenceNo == session.CurrentStepSequence)
             ?? steps.FirstOrDefault();
@@ -1986,10 +2048,17 @@ public class SessionService : ISessionService
                     passedStepIdsOnUnit.Add(currentStep.TemplateStepId);
                 }
 
-                // Check if another component in the job scope has unfinished allowed steps
+                var sessionWorker = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == session.WorkerId, ct);
+                var workerScopedStepIds = await GetWorkerScopedStepIdsAsync(session.Job, sessionWorker, scopedComps, ct);
+
+                // Check if another component in the worker's/job's scope has unfinished allowed steps
                 var nextIncompleteComp = scopedComps.FirstOrDefault(c =>
                     c.ProductComponentId != session.ProductComponentId &&
-                    c.Template.Steps.Any(s => session.Job.IsStepAllowed(s.TemplateStepId) && !passedStepIdsOnUnit.Contains(s.TemplateStepId)));
+                    c.Template?.Steps != null &&
+                    c.Template.Steps.Any(s =>
+                        session.Job.IsStepAllowed(s.TemplateStepId) &&
+                        (workerScopedStepIds == null || workerScopedStepIds.Contains(s.TemplateStepId)) &&
+                        !passedStepIdsOnUnit.Contains(s.TemplateStepId)));
 
                 if (nextIncompleteComp != null)
                 {
@@ -1997,8 +2066,9 @@ public class SessionService : ISessionService
                     session.ProductComponentId = nextIncompleteComp.ProductComponentId;
                     session.ProductComponent = nextIncompleteComp;
 
-                    var nextCompSteps = nextIncompleteComp.Template.Steps
-                        .Where(s => session.Job.IsStepAllowed(s.TemplateStepId))
+                    var nextCompSteps = (nextIncompleteComp.Template?.Steps ?? Enumerable.Empty<TemplateStep>())
+                        .Where(s => session.Job.IsStepAllowed(s.TemplateStepId) &&
+                                    (workerScopedStepIds == null || workerScopedStepIds.Contains(s.TemplateStepId)))
                         .OrderBy(s => s.SequenceNo)
                         .ToList();
 
@@ -2024,8 +2094,9 @@ public class SessionService : ISessionService
                     isSessionCompleted = true;
 
                     var allScopedStepIds = scopedComps
-                        .SelectMany(c => c.Template.Steps)
-                        .Where(s => session.Job.IsStepAllowed(s.TemplateStepId))
+                        .SelectMany(c => c.Template?.Steps ?? Enumerable.Empty<TemplateStep>())
+                        .Where(s => session.Job.IsStepAllowed(s.TemplateStepId) &&
+                                    (workerScopedStepIds == null || workerScopedStepIds.Contains(s.TemplateStepId)))
                         .Select(s => s.TemplateStepId)
                         .Distinct()
                         .ToList();
@@ -2173,15 +2244,19 @@ public class SessionService : ISessionService
                     .ThenInclude(t => t.Steps)
             .FirstOrDefaultAsync(p => p.ProductId == session.Job.ProductId, ct);
 
-        var scopedComponents = product?.Components
-            .Where(c => session.Job.IsTemplateAllowed(c.TemplateId))
-            .OrderBy(c => c.AssemblyOrder)
-            .ToList() ?? new List<ProductComponent>();
+        var allComponents = product?.Components?.ToList() ?? new List<ProductComponent>();
+        var workerScopedStepIds = await GetWorkerScopedStepIdsAsync(session.Job, worker, allComponents, ct);
 
-        var templateSteps = scopedComponents
+        var sessionComponent = allComponents
+            .Where(c => c.ProductComponentId == session.ProductComponentId && session.Job.IsTemplateAllowed(c.TemplateId))
+            .OrderBy(c => c.AssemblyOrder)
+            .ToList();
+
+        var templateSteps = sessionComponent
             .Where(c => c.Template != null && c.Template.Steps != null)
-            .SelectMany(c => c.Template.Steps)
-            .Where(st => session.Job.IsStepAllowed(st.TemplateStepId))
+            .SelectMany(c => c.Template!.Steps)
+            .Where(st => session.Job.IsStepAllowed(st.TemplateStepId) &&
+                         (workerScopedStepIds == null || workerScopedStepIds.Count == 0 || workerScopedStepIds.Contains(st.TemplateStepId)))
             .OrderBy(st => st.SequenceNo)
             .ToList();
 
@@ -2347,27 +2422,78 @@ public class SessionService : ISessionService
         }
 
         var sessions = await query.Take(100).ToListAsync(ct);
+        var workerUser = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == workerId, ct);
+        var histProductIds = sessions.Select(s => s.Job?.ProductId ?? 0).Where(id => id > 0).Distinct().ToList();
+        var histComponentsByProd = await _db.ProductComponents
+            .AsNoTracking()
+            .Include(c => c.Template)
+                .ThenInclude(t => t.Steps)
+            .Where(c => histProductIds.Contains(c.ProductId))
+            .ToListAsync(ct);
 
-        return sessions.Select(s =>
+        var histJobIds = sessions.Select(s => s.JobId).Distinct().ToList();
+        var unitPassResults = await _db.SessionResults
+            .AsNoTracking()
+            .Where(r => histJobIds.Contains(r.Session.JobId) && r.Result == StepResult.Pass)
+            .Select(r => new { r.Session.JobId, r.Session.UnitNo, r.StepId })
+            .Distinct()
+            .ToListAsync(ct);
+
+        var unitPassedLookup = unitPassResults
+            .GroupBy(x => (x.JobId, x.UnitNo))
+            .ToDictionary(g => g.Key, g => g.Select(x => x.StepId).ToHashSet());
+
+        var results = new List<WorkerHistoryItemDto>(sessions.Count);
+        foreach (var s in sessions)
         {
-            var totalSteps = s.ProductComponent?.Template?.Steps?.Count ?? 0;
-            var passedSteps = s.Results
-                .Where(r => r.Result == StepResult.Pass)
+            var prodComps = histComponentsByProd.Where(c => c.ProductId == s.Job?.ProductId).ToList();
+            var scopedIds = s.Job != null
+                ? await GetWorkerScopedStepIdsAsync(s.Job, workerUser, prodComps, ct)
+                : null;
+
+            var compStepIds = (s.ProductComponent?.Template?.Steps ?? Enumerable.Empty<TemplateStep>())
+                .Where(st => (s.Job == null || s.Job.IsStepAllowed(st.TemplateStepId)) &&
+                             (scopedIds == null || scopedIds.Count == 0 || scopedIds.Contains(st.TemplateStepId)))
+                .Select(st => st.TemplateStepId)
+                .ToHashSet();
+
+            var totalSteps = compStepIds.Count;
+            unitPassedLookup.TryGetValue((s.JobId, s.UnitNo), out var priorUnitPasses);
+
+            var sessionPassedSet = s.Results
+                .Where(r => r.Result == StepResult.Pass && (compStepIds.Count == 0 || compStepIds.Contains(r.StepId)))
                 .Select(r => r.StepId)
-                .Distinct()
-                .Count();
+                .ToHashSet();
+
+            if (priorUnitPasses != null)
+            {
+                foreach (var sid in compStepIds)
+                {
+                    if (priorUnitPasses.Contains(sid))
+                        sessionPassedSet.Add(sid);
+                }
+            }
+
+            var passedSteps = sessionPassedSet.Count;
+            bool hasUnpassedFail = s.Results.Any(r =>
+                r.Result == StepResult.Fail &&
+                (compStepIds.Count == 0 || compStepIds.Contains(r.StepId)) &&
+                !sessionPassedSet.Contains(r.StepId));
+            var effectiveFinalResult = (totalSteps > 0 && passedSteps >= totalSteps && !hasUnpassedFail)
+                ? Core.Enums.SessionResult.Pass
+                : (hasUnpassedFail || passedSteps < totalSteps ? Core.Enums.SessionResult.Fail : s.FinalResult);
 
             var endTime = s.EndTime ?? DateTime.UtcNow;
             var duration = endTime - s.StartTime;
 
-            return new WorkerHistoryItemDto(
+            results.Add(new WorkerHistoryItemDto(
                 SessionId: s.SessionId,
                 JobId: s.JobId,
                 JobNo: s.Job?.JobNo ?? $"JOB-{s.JobId}",
                 ProductCode: s.Job?.Product?.ProductCode ?? string.Empty,
                 ComponentName: s.ProductComponent?.ComponentName ?? "Component",
                 UnitNo: s.UnitNo,
-                FinalResult: s.FinalResult,
+                FinalResult: effectiveFinalResult,
                 Status: s.Status,
                 StartTime: s.StartTime,
                 EndTime: s.EndTime,
@@ -2376,8 +2502,9 @@ public class SessionService : ISessionService
                 TotalSteps: totalSteps,
                 AssemblyCode: s.Job?.AssemblyLine?.AssemblyCode,
                 AssemblyName: s.Job?.AssemblyLine?.AssemblyName
-            );
-        }).ToList();
+            ));
+        }
+        return results;
     }
 
     public async Task<WorkerProfileStatsDto> GetWorkerProfileStatsAsync(string workerId, CancellationToken ct = default)

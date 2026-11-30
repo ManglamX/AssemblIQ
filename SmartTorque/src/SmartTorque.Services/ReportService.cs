@@ -2365,7 +2365,7 @@ public class ReportService : IReportService
             string ToolId,
             string TimeWindow,
             string AssemblyLineAndStation,
-            List<(int SequenceNo, string Label, string ToolName, string Limits, string Observed, string? PrevObserved, bool IsReworked, string DateTimeIst, bool IsPass, bool IsPending)> Steps
+            List<(int SequenceNo, string Label, string ToolName, string Limits, string Observed, string? PrevObserved, bool IsReworked, string DateTimeIst, bool IsPass, bool IsPending, string StepOperator, string StepLineAndStation)> Steps
         )>();
 
         var activeSessions = sessions
@@ -2373,62 +2373,88 @@ public class ReportService : IReportService
             .OrderBy(s => s.StartTime)
             .ToList();
 
-        foreach (var sess in activeSessions)
+        string FormatLineAndStation(Session sessObj, SmartTorque.Core.Entities.SessionResult? sampleRes)
         {
-            var sessResults = allResults.Where(r => r.SessionId == sess.SessionId).OrderBy(r => r.Step.SequenceNo).ThenBy(r => r.AttemptNo).ToList();
-            if (sessResults.Count == 0) continue;
-
-            var opWorker = sess.Worker ?? sessResults.FirstOrDefault()?.Session?.Worker;
-            var opFullName = opWorker?.FullName ?? "Assembly Operator";
-            var opEmpNo = !string.IsNullOrEmpty(opWorker?.EmployeeNo) ? $" ({opWorker.EmployeeNo})" : "";
-            var operatorName = $"{opFullName}{opEmpNo}";
-
-            // Check if this session was completed in Department Mode or at a specific assembly line / station
+            var opWorker = sessObj.Worker ?? sampleRes?.Session?.Worker;
             bool isSessDeptMode = (opWorker?.CurrentAssemblyLineId == null && opWorker?.WorkStationId == null)
                 || (job.ScopeSummary?.Contains("Department Mode", StringComparison.OrdinalIgnoreCase) == true)
                 || (job.AssemblyLine == null && opWorker?.CurrentAssemblyLine == null && opWorker?.WorkStation == null);
 
-            string sessionLineAndStation;
-            if (isSessDeptMode)
-            {
-                sessionLineAndStation = "Dept Mode";
-            }
-            else if (opWorker?.WorkStation != null)
+            if (isSessDeptMode) return "Dept Mode";
+            if (opWorker?.WorkStation != null)
             {
                 var ws = opWorker.WorkStation;
                 var wsLine = ws.AssemblyLine?.AssemblyName ?? opWorker.CurrentAssemblyLine?.AssemblyName ?? job.AssemblyLine?.AssemblyName ?? "Assembly Line";
                 var wsName = !string.IsNullOrWhiteSpace(ws.StationName) ? ws.StationName : ws.StationCode;
-                sessionLineAndStation = $"{wsLine} / {wsName}";
+                return $"{wsLine} / {wsName}";
             }
-            else if (opWorker?.CurrentAssemblyLine != null || job.AssemblyLine != null)
+            if (opWorker?.CurrentAssemblyLine != null || job.AssemblyLine != null)
             {
-                var lName = opWorker?.CurrentAssemblyLine?.AssemblyName ?? job.AssemblyLine?.AssemblyName ?? "Assembly Line";
-                sessionLineAndStation = lName;
+                return opWorker?.CurrentAssemblyLine?.AssemblyName ?? job.AssemblyLine?.AssemblyName ?? "Assembly Line";
             }
-            else
-            {
-                sessionLineAndStation = "Dept Mode";
-            }
+            return "Dept Mode";
+        }
 
-            var dev = sess.TorqueDevice ?? sess.VernierDevice ?? sessResults.FirstOrDefault(r => r.Device != null)?.Device;
-            var toolStr = dev?.Name ?? dev?.TransmitterId ?? "—";
+        // Group by ProductComponentId so each component/template renders as ONE unified table across all sessions/lines
+        var componentSessionGroups = activeSessions
+            .GroupBy(s => s.ProductComponentId)
+            .OrderBy(g => g.Min(s => s.StartTime))
+            .ToList();
 
-            var sessCapturedTimes = sessResults
-                .Select(r => r.CapturedAt.Year >= 2020 ? r.CapturedAt : (r.ReceivedAt.Year >= 2020 ? r.ReceivedAt : sess.StartTime))
+        foreach (var compGrp in componentSessionGroups)
+        {
+            var compSessions = compGrp.OrderBy(s => s.StartTime).ToList();
+            var compSessionIds = compSessions.Select(s => s.SessionId).ToHashSet();
+            var compResults = allResults.Where(r => compSessionIds.Contains(r.SessionId)).OrderBy(r => r.Step.SequenceNo).ThenBy(r => r.AttemptNo).ToList();
+            if (compResults.Count == 0) continue;
+
+            var primarySess = compSessions.Last();
+            var operatorNames = compSessions
+                .Select(s =>
+                {
+                    var w = s.Worker ?? compResults.FirstOrDefault(r => r.SessionId == s.SessionId)?.Session?.Worker;
+                    var fn = w?.FullName ?? "Assembly Operator";
+                    var emp = !string.IsNullOrEmpty(w?.EmployeeNo) ? $" ({w.EmployeeNo})" : "";
+                    return $"{fn}{emp}";
+                })
+                .Distinct()
                 .ToList();
-            var sessMin = sessCapturedTimes.Count > 0 ? sessCapturedTimes.Min() : sess.StartTime;
-            var sessMax = sessCapturedTimes.Count > 0 ? sessCapturedTimes.Max() : (sess.EndTime ?? sess.StartTime);
+            var operatorName = string.Join(", ", operatorNames);
+
+            var lineStations = compSessions
+                .Select(s => FormatLineAndStation(s, compResults.FirstOrDefault(r => r.SessionId == s.SessionId)))
+                .Distinct()
+                .ToList();
+            var sessionLineAndStation = string.Join(", ", lineStations);
+
+            var devNames = compSessions
+                .Select(s => s.TorqueDevice ?? s.VernierDevice ?? compResults.FirstOrDefault(r => r.SessionId == s.SessionId && r.Device != null)?.Device)
+                .Where(d => d != null)
+                .Select(d => d!.Name ?? d.TransmitterId)
+                .Where(n => !string.IsNullOrWhiteSpace(n))
+                .Distinct()
+                .ToList();
+            var toolStr = devNames.Count > 0 ? string.Join(", ", devNames) : "—";
+
+            var sessCapturedTimes = compResults
+                .Select(r => r.CapturedAt.Year >= 2020 ? r.CapturedAt : (r.ReceivedAt.Year >= 2020 ? r.ReceivedAt : primarySess.StartTime))
+                .ToList();
+            var sessMin = sessCapturedTimes.Count > 0 ? sessCapturedTimes.Min() : compSessions.Min(s => s.StartTime);
+            var sessMax = sessCapturedTimes.Count > 0 ? sessCapturedTimes.Max() : compSessions.Max(s => s.EndTime ?? s.StartTime);
             var timeWindow = $"{sessMin.ToIstString("HH:mm:ss")} - {sessMax.ToIstString("HH:mm:ss")} IST";
 
-            var sessStepItems = new List<(int SequenceNo, string Label, string ToolName, string Limits, string Observed, string? PrevObserved, bool IsReworked, string DateTimeIst, bool IsPass, bool IsPending)>();
-            var stepGroups = sessResults.GroupBy(r => r.StepId).OrderBy(g => g.First().Step.SequenceNo);
+            var sessStepItems = new List<(int SequenceNo, string Label, string ToolName, string Limits, string Observed, string? PrevObserved, bool IsReworked, string DateTimeIst, bool IsPass, bool IsPending, string StepOperator, string StepLineAndStation)>();
+            var stepGroups = compResults.GroupBy(r => r.StepId).OrderBy(g => g.First().Step.SequenceNo);
             var recordedStepIds = new HashSet<int>();
 
             foreach (var sg in stepGroups)
             {
-                var attempts = sg.OrderBy(r => r.AttemptNo).ToList();
-                var lastResult = attempts.Last();
-                var hasPassed = attempts.Any(r => r.Result == StepResult.Pass);
+                var attempts = sg.OrderBy(r => r.CapturedAt).ThenBy(r => r.AttemptNo).ToList();
+                var passAttempt = attempts.LastOrDefault(r => r.Result == StepResult.Pass);
+                var lastResult = passAttempt ?? attempts.Last();
+                var hasPassed = passAttempt != null;
+                var stepSess = compSessions.FirstOrDefault(s => s.SessionId == lastResult.SessionId) ?? primarySess;
+                var stepDevFallback = stepSess.TorqueDevice ?? stepSess.VernierDevice ?? compResults.FirstOrDefault(r => r.SessionId == stepSess.SessionId && r.Device != null)?.Device;
 
                 var step = lastResult.Step;
                 var unitStr = step.Instrument == InstrumentType.Torque ? "N·m" : "mm";
@@ -2437,7 +2463,7 @@ public class ReportService : IReportService
                 var maxLimit = step.Target + step.TolerancePlus;
                 var limitsStr = $"{step.Target:0.0} {unitStr} [{minLimit:0.0} - {maxLimit:0.0}]";
 
-                bool isReworked = attempts.Count > 1 || sess.ReworkCount > 0;
+                bool isReworked = attempts.Count > 1 || stepSess.ReworkCount > 0;
                 string? prevObservedStr = null;
                 if (isReworked && attempts.Count > 1)
                 {
@@ -2445,15 +2471,14 @@ public class ReportService : IReportService
                     prevObservedStr = $"{prev.ActualValue:0.00} {unitStr}";
                 }
 
-                var effectiveTime = lastResult.CapturedAt.Year >= 2020 ? lastResult.CapturedAt : (lastResult.ReceivedAt.Year >= 2020 ? lastResult.ReceivedAt : sess.StartTime);
+                var effectiveTime = lastResult.CapturedAt.Year >= 2020 ? lastResult.CapturedAt : (lastResult.ReceivedAt.Year >= 2020 ? lastResult.ReceivedAt : stepSess.StartTime);
                 var observedStr = $"{lastResult.ActualValue:0.00} {unitStr}";
 
-                // Determine the actual tool name used by the worker for this step (must match step instrument)
                 var resultDev = (lastResult.Device != null && lastResult.Device.InstrumentType == step.Instrument)
                     ? lastResult.Device
                     : null;
-                var sessionDev = step.Instrument == InstrumentType.Torque ? sess.TorqueDevice : sess.VernierDevice;
-                var fallbackDev = (dev != null && dev.InstrumentType == step.Instrument) ? dev : null;
+                var sessionDev = step.Instrument == InstrumentType.Torque ? stepSess.TorqueDevice : stepSess.VernierDevice;
+                var fallbackDev = (stepDevFallback != null && stepDevFallback.InstrumentType == step.Instrument) ? stepDevFallback : null;
                 var stepDev = resultDev ?? sessionDev ?? fallbackDev;
 
                 string toolName;
@@ -2483,14 +2508,20 @@ public class ReportService : IReportService
                     toolName = toolCat;
                 }
 
+                var stepWorker = stepSess.Worker ?? lastResult.Session?.Worker;
+                var stepOpName = stepWorker?.FullName ?? "Assembly Operator";
+                var stepOpEmp = !string.IsNullOrEmpty(stepWorker?.EmployeeNo) ? $" ({stepWorker.EmployeeNo})" : "";
+                var stepOperatorStr = $"{stepOpName}{stepOpEmp}";
+                var stepLineStationStr = FormatLineAndStation(stepSess, lastResult);
+
                 recordedStepIds.Add(step.TemplateStepId);
-                sessStepItems.Add((step.SequenceNo, step.Label, toolName, limitsStr, observedStr, prevObservedStr, isReworked, effectiveTime.ToIstString("dd.MM.yy HH:mm:ss"), hasPassed, false));
+                sessStepItems.Add((step.SequenceNo, step.Label, toolName, limitsStr, observedStr, prevObservedStr, isReworked, effectiveTime.ToIstString("dd.MM.yy HH:mm:ss"), hasPassed, false, stepOperatorStr, stepLineStationStr));
             }
 
-            // Merge unworked steps of THIS same component into its single table in SequenceNo order
-            if (sess.ProductComponent?.Template?.Steps != null)
+            // Merge any remaining unworked steps of THIS component into the same single table
+            if (primarySess.ProductComponent?.Template?.Steps != null)
             {
-                foreach (var tStep in sess.ProductComponent.Template.Steps)
+                foreach (var tStep in primarySess.ProductComponent.Template.Steps)
                 {
                     if (!recordedStepIds.Contains(tStep.TemplateStepId))
                     {
@@ -2498,17 +2529,17 @@ public class ReportService : IReportService
                         var minL = tStep.Target - tStep.ToleranceMinus;
                         var maxL = tStep.Target + tStep.TolerancePlus;
                         var limStr = $"{tStep.Target:0.0} {uStr} [{minL:0.0} - {maxL:0.0}]";
-                        sessStepItems.Add((tStep.SequenceNo, tStep.Label, "—", limStr, "—", null, false, "—", false, true));
+                        sessStepItems.Add((tStep.SequenceNo, tStep.Label, "—", limStr, "—", null, false, "—", false, true, "—", "—"));
                     }
                 }
             }
             sessStepItems = sessStepItems.OrderBy(s => s.SequenceNo).ToList();
 
             sessionGroups.Add((
-                sess.SessionId,
-                sess.ProductComponent?.ComponentName ?? "Assembly Component",
-                sess.ProductComponent?.Template?.Version ?? 1,
-                sess.ProductComponent?.Template?.TemplateCode ?? $"TW-{sess.SessionId}",
+                primarySess.SessionId,
+                primarySess.ProductComponent?.ComponentName ?? "Assembly Component",
+                primarySess.ProductComponent?.Template?.Version ?? 1,
+                primarySess.ProductComponent?.Template?.TemplateCode ?? $"TW-{primarySess.SessionId}",
                 operatorName,
                 toolStr,
                 timeWindow,
@@ -2809,8 +2840,6 @@ public class ReportService : IReportService
                             r.RelativeItem(3.0f).BorderRight(1).BorderColor("#000000").PaddingVertical(3).PaddingHorizontal(6).Column(c =>
                             {
                                 c.Item().Text(t => { t.Span("Department: ").Bold().FontSize(7.0f); t.Span(deptDisplay).FontSize(7.0f); });
-                                c.Item().PaddingTop(1).Text(t => { t.Span("Assembly Line: ").Bold().FontSize(7.0f); t.Span(lineDisplay).FontSize(7.0f); });
-                                c.Item().PaddingTop(1).Text(t => { t.Span("Station: ").Bold().FontSize(7.0f); t.Span(stationDisplay).FontSize(7.0f); });
                                 c.Item().PaddingTop(1).Text(t =>
                                 {
                                     t.Span("Assembly Time: ").Bold().FontSize(7.0f);
@@ -2918,9 +2947,9 @@ public class ReportService : IReportService
                                     {
                                         table.Cell().Background(bg).Border(0.5f).BorderColor("#E2E8F0").Padding(2.2f).AlignCenter().Text(step.ToolName).FontSize(7.0f);
                                     }
-                                    table.Cell().Background(bg).Border(0.5f).BorderColor("#E2E8F0").Padding(2.2f).AlignCenter().Text(sess.OperatorName).FontSize(6.5f);
+                                    table.Cell().Background(bg).Border(0.5f).BorderColor("#E2E8F0").Padding(2.2f).AlignCenter().Text(step.StepOperator).FontSize(6.5f);
                                     table.Cell().Background(bg).Border(0.5f).BorderColor("#E2E8F0").Padding(2.2f).AlignCenter().Text(step.DateTimeIst).FontSize(6.8f);
-                                    table.Cell().Background(bg).Border(0.5f).BorderColor("#E2E8F0").Padding(2.2f).AlignCenter().Text(sess.AssemblyLineAndStation).FontSize(6.5f);
+                                    table.Cell().Background(bg).Border(0.5f).BorderColor("#E2E8F0").Padding(2.2f).AlignCenter().Text(step.StepLineAndStation).FontSize(6.5f);
                                     table.Cell().Background(bg).Border(0.5f).BorderColor("#E2E8F0").Padding(2.2f).AlignCenter().Text(resText).Bold().FontColor(resColor);
                                 }
                             }

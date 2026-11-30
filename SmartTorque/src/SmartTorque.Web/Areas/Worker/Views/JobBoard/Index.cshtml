@@ -142,11 +142,11 @@
                 <button type="button" class="btn btn-sm btn-outline-danger @(hasServerTool ? "" : "d-none") fw-semibold" id="btn-station-tool-disconnect" onclick="disconnectStationTool()" title="Disconnect and release this tool">
                     <i class="bi bi-x-circle me-1"></i>Disconnect
                 </button>
-                <button type="button" class="btn btn-sm text-white fw-bold shadow-sm d-flex align-items-center gap-1.5" id="btn-station-tool-equip"
+                <button type="button" class="btn btn-sm text-white fw-bold shadow-sm @(hasServerTool ? "d-none" : "d-flex") align-items-center gap-1.5" id="btn-station-tool-equip"
                         style="background-color: #be185d; border-radius: 6px;"
                         onclick="openStationToolPairingModal()">
                     <i class="bi bi-link-45deg"></i>
-                    <span id="btn-station-tool-equip-text">@(hasServerTool ? "Change Tool" : "Connect Tool")</span>
+                    <span id="btn-station-tool-equip-text">Connect Tool</span>
                 </button>
             </div>
         </div>
@@ -1134,6 +1134,17 @@ else
                             </div>
                         </div>
 
+                        <!-- Mode 2b: Pre-divided Assembly Line Scope (Department Mode Only) -->
+                        <div class="form-check p-2 rounded border bg-light-subtle" id="cwDeptLinePresetWrap" style="display: none;">
+                            <input class="form-check-input ms-1 me-2" type="radio" name="cwScopeRadio" id="cwScopeLinePreset" value="5" onchange="onCwScopeChanged()" />
+                            <label class="form-check-label small fw-semibold text-primary" for="cwScopeLinePreset">
+                                <i class="bi bi-diagram-3-fill me-1"></i>Pre-divided Assembly Line Scope
+                            </label>
+                            <div class="text-muted small ms-4" style="font-size: 0.72rem;">
+                                Pick one of the pre-divided Assembly Line work packages configured for this product.
+                            </div>
+                        </div>
+
                         <!-- Mode 3: Specific Templates -->
                         <div class="form-check p-2 rounded border bg-light-subtle" id="cwTemplatesOptionWrap">
                             <input class="form-check-input ms-1 me-2" type="radio" name="cwScopeRadio" id="cwScopeTemplates" value="2" onchange="onCwScopeChanged()" />
@@ -1155,6 +1166,12 @@ else
                                 Select exact fastening or measurement steps from templates.
                             </div>
                         </div>
+                    </div>
+
+                    <!-- Dynamic Container for Pre-divided Assembly Line Presets (Department Mode Only) -->
+                    <div id="cwDeptLinePresetContainer" style="display: none;" class="mb-2">
+                        <label class="form-label small fw-bold text-secondary mb-1">Select Assembly Line Scope:</label>
+                        <select id="cwDeptLinePresetSelect" class="form-select form-select-sm" onchange="onCwScopeChanged()"></select>
                     </div>
 
                     <!-- Dynamic Container for Templates -->
@@ -1440,11 +1457,9 @@ else
                             statusPill.innerHTML = '<span class="badge bg-success-subtle text-success border border-success-subtle"><i class="bi bi-check2-circle me-1"></i>Bluetooth Active &bull; Ready across all jobs</span>';
                         }
                         if (btnDisconnect) btnDisconnect.classList.remove('d-none');
-                        if (btnEquipText) btnEquipText.textContent = 'Change Tool';
                         if (btnEquip) {
-                            btnEquip.style.backgroundColor = '#4b5563';
-                            btnEquip.title = 'Switch to another torque wrench or caliper';
-                            btnEquip.onclick = openStationToolPairingModal;
+                            btnEquip.classList.add('d-none');
+                            btnEquip.classList.remove('d-flex');
                         }
                     } else {
                         // Paired in settings, but Web Bluetooth GATT link not yet started in this tab
@@ -1467,6 +1482,8 @@ else
                         if (btnDisconnect) btnDisconnect.classList.remove('d-none');
                         if (btnEquipText) btnEquipText.innerHTML = '<i class="bi bi-bluetooth me-1"></i>Connect Tool Now';
                         if (btnEquip) {
+                            btnEquip.classList.remove('d-none');
+                            btnEquip.classList.add('d-flex');
                             btnEquip.style.backgroundColor = '#be185d';
                             btnEquip.title = 'Establish Bluetooth GATT connection to ' + equipped.name;
                             btnEquip.onclick = async function() {
@@ -1520,11 +1537,9 @@ else
                         statusPill.innerHTML = '<span class="badge bg-success-subtle text-success border border-success-subtle"><i class="bi bi-check2-circle me-1"></i>Equipped across all jobs</span>';
                     }
                     if (btnDisconnect) btnDisconnect.classList.remove('d-none');
-                    if (btnEquipText) btnEquipText.textContent = 'Change Tool';
                     if (btnEquip) {
-                        btnEquip.style.backgroundColor = '#4b5563';
-                        btnEquip.title = 'Switch to another torque wrench or caliper';
-                        btnEquip.onclick = openStationToolPairingModal;
+                        btnEquip.classList.add('d-none');
+                        btnEquip.classList.remove('d-flex');
                     }
                 }
             } else {
@@ -1551,6 +1566,8 @@ else
                 if (btnDisconnect) btnDisconnect.classList.add('d-none');
                 if (btnEquipText) btnEquipText.textContent = 'Connect Tool';
                 if (btnEquip) {
+                    btnEquip.classList.remove('d-none');
+                    btnEquip.classList.add('d-flex');
                     btnEquip.style.backgroundColor = '#be185d';
                     btnEquip.title = 'Connect Torque Wrench or Vernier Caliper';
                     btnEquip.onclick = openStationToolPairingModal;
@@ -1703,7 +1720,7 @@ else
                     } else {
                         const btnLabel = (isInProgress || isRework) ? 'Resume Unit #' + u.UnitIndex : 'Start Unit #' + u.UnitIndex;
                         const btnClass = isRework ? 'btn-danger' : (isInProgress ? 'btn-warning text-dark' : 'btn-primary');
-                        actionBtn = `<button type="button" class="btn ${btnClass} btn-sm fw-bold shadow-sm" onclick="selectAndLaunchUnit(${jobId}, '${startUrl}', ${u.UnitIndex})">
+                        actionBtn = `<button type="button" class="btn ${btnClass} btn-sm fw-bold shadow-sm" onclick="selectAndLaunchUnit(${jobId}, '${startUrl}', ${u.UnitIndex}, '${u.TokenNo || ''}')">
                             <i class="bi bi-play-circle-fill me-1"></i>${btnLabel}
                         </button>`;
                     }
@@ -1735,10 +1752,42 @@ else
             modal.show();
         };
 
-        window.selectAndLaunchUnit = function(jobId, startUrl, unitNo) {
+        const IS_DEPT_MODE = @(Model.CurrentAssemblyLineId == null ? "true" : "false");
+
+        async function openDeptWorkloadForToken(tokenNo) {
+            if (!tokenNo) return false;
+            try {
+                const tokenInput = document.querySelector('input[name="__RequestVerificationToken"]');
+                const csrfToken = tokenInput ? tokenInput.value : '';
+                const res = await fetch('/Worker/JobBoard/ScanPrdUnit', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': csrfToken },
+                    body: JSON.stringify({ token: tokenNo })
+                });
+                const data = await res.json();
+                if (data.success && data.action === 'prompt_workload') {
+                    openCustomWorkloadModal(data);
+                    return true;
+                } else if (data.success && data.action === 'completed_prompt_rework') {
+                    activePurData = data;
+                    openCustomWorkloadModal(data, true);
+                    return true;
+                }
+            } catch (e) {
+                console.warn('Dept workload modal open error:', e);
+            }
+            return false;
+        }
+
+        window.selectAndLaunchUnit = async function(jobId, startUrl, unitNo, tokenNo) {
             const modalEl = document.getElementById('chooseUnitModal');
             if (modalEl) {
                 bootstrap.Modal.getInstance(modalEl)?.hide();
+                await new Promise(r => setTimeout(r, 180));
+            }
+            if (IS_DEPT_MODE && tokenNo) {
+                const opened = await openDeptWorkloadForToken(tokenNo);
+                if (opened) return;
             }
 
             const equipped = getEquippedStationTool();
@@ -1815,8 +1864,13 @@ else
                 return;
             }
 
-            // Single unit: proceed directly
-            const singleUnitNo = (incompleteUnits.length === 1) ? incompleteUnits[0].UnitIndex : (pendingUnits.length === 1 ? pendingUnits[0].UnitIndex : null);
+            // Single unit: in Department Mode, open WBS Scope modal so worker can choose Entire / Line Preset / Templates / Specific Bolts
+            const singleUnit = (incompleteUnits.length === 1) ? incompleteUnits[0] : (pendingUnits.length === 1 ? pendingUnits[0] : null);
+            const singleUnitNo = singleUnit ? singleUnit.UnitIndex : null;
+            if (IS_DEPT_MODE && singleUnit && singleUnit.TokenNo) {
+                const opened = await openDeptWorkloadForToken(singleUnit.TokenNo);
+                if (opened) return;
+            }
 
             const equipped = getEquippedStationTool();
 
@@ -3305,6 +3359,24 @@ else
             const allModeWrap = document.getElementById('cwAllModeWrap');
             const mappedWrap = document.getElementById('cwMappedOptionWrap');
             const mappedLabel = document.getElementById('cwMappedSummaryLabel');
+            const deptPresetWrap = document.getElementById('cwDeptLinePresetWrap');
+            const deptPresetSelect = document.getElementById('cwDeptLinePresetSelect');
+            if (deptPresetWrap && deptPresetSelect) {
+                if (data.isDeptMode && Array.isArray(data.linePresets) && data.linePresets.length > 0) {
+                    deptPresetSelect.innerHTML = '';
+                    data.linePresets.forEach((p, idx) => {
+                        const opt = document.createElement('option');
+                        opt.value = String(idx);
+                        const stLabel = p.stationCode ? ` (${p.stationCode})` : '';
+                        opt.textContent = `${p.lineCode}${stLabel} — ${p.scopeSummary}`;
+                        deptPresetSelect.appendChild(opt);
+                    });
+                    deptPresetWrap.style.display = 'block';
+                } else {
+                    deptPresetWrap.style.display = 'none';
+                    deptPresetSelect.innerHTML = '';
+                }
+            }
             const modalTitle = document.getElementById('customWorkloadModalLabel');
             const btnFastAllMode = document.getElementById('btnStartAllModeFast');
             const btnSubmit = document.getElementById('btnSubmitCustomWorkload');
@@ -3595,9 +3667,12 @@ else
         function onCwScopeChanged() {
             const isFull = document.getElementById('cwScopeFull')?.checked;
             const isMapped = document.getElementById('cwScopeMapped')?.checked;
+            const isLinePreset = document.getElementById('cwScopeLinePreset')?.checked;
             const isTemplates = document.getElementById('cwScopeTemplates')?.checked;
             const isSteps = document.getElementById('cwScopeSteps')?.checked;
 
+            const presetCont = document.getElementById('cwDeptLinePresetContainer');
+            if (presetCont) presetCont.style.display = isLinePreset ? 'block' : 'none';
             document.getElementById('cwTemplatesContainer').style.display = isTemplates ? 'block' : 'none';
             document.getElementById('cwStepsContainer').style.display = isSteps ? 'block' : 'none';
 
@@ -3633,6 +3708,14 @@ else
                         : ((activeScannedJobData && activeScannedJobData.isPartiallyCompleted)
                             ? `<i class="bi bi-play-circle-fill me-1"></i>Start Station Scope (${activeScannedJobData.stationRemainingStepCount || 0} remaining)`
                             : `<i class="bi bi-play-circle-fill me-1"></i>Start Line Assembly (${activeScannedJobData?.currentLineName || ''})`);
+                }
+            } else if (isLinePreset && activeScannedJobData && Array.isArray(activeScannedJobData.linePresets)) {
+                const idx = parseInt(document.getElementById('cwDeptLinePresetSelect')?.value || '0', 10);
+                const preset = activeScannedJobData.linePresets[idx];
+                summaryInput.value = preset ? `${preset.lineCode}: ${preset.scopeSummary}` : 'Pre-divided Assembly Line Scope';
+                if (btnSubmit) {
+                    btnSubmit.disabled = false;
+                    btnSubmit.innerHTML = `<i class="bi bi-play-circle-fill me-1"></i>Start ${preset ? preset.lineCode : 'Line'} Scope`;
                 }
             } else if (isTemplates) {
                 summaryInput.value = isRework ? `Rework #${rwkIter}: Specific Templates` : 'Specific Templates Assembly';
@@ -3749,6 +3832,7 @@ else
 
             const isFull = document.getElementById('cwScopeFull')?.checked;
             const isMapped = document.getElementById('cwScopeMapped')?.checked;
+            const isLinePreset = document.getElementById('cwScopeLinePreset')?.checked;
             const isTemplates = document.getElementById('cwScopeTemplates')?.checked;
             const isSteps = document.getElementById('cwScopeSteps')?.checked;
             const isRework = !!activeScannedJobData.isRework;
@@ -3780,6 +3864,16 @@ else
                 scopeType = activeScannedJobData.mappedScopeType || 1;
                 allowedTemplates = activeScannedJobData.mappedTemplateIds;
                 allowedSteps = activeScannedJobData.mappedStepIds;
+            } else if (isLinePreset && activeScannedJobData && Array.isArray(activeScannedJobData.linePresets)) {
+                const idx = parseInt(document.getElementById('cwDeptLinePresetSelect')?.value || '0', 10);
+                const preset = activeScannedJobData.linePresets[idx];
+                if (!preset) {
+                    alert('Please select an Assembly Line scope.');
+                    return;
+                }
+                scopeType = preset.scopeType || 1;
+                allowedTemplates = preset.allowedTemplateIds || null;
+                allowedSteps = preset.allowedStepIds || null;
             } else if (isTemplates) {
                 scopeType = 2;
                 const selectedT = Array.from(document.querySelectorAll('.cw-template-checkbox:checked')).map(cb => cb.value);

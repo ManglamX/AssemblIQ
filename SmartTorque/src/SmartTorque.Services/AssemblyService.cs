@@ -1005,84 +1005,29 @@ public class AssemblyService : IAssemblyService
         {
             var groupJobs = group.ToList();
 
-            // For each active line mapping, ensure a job exists for this line
-            foreach (var mapping in activeMappings)
+            if (activeMappings.Count == 1)
             {
-                var lineJob = groupJobs.FirstOrDefault(j => j.AssemblyLineId == mapping.AssemblyLineId);
-                if (lineJob != null)
+                var mapping = activeMappings[0];
+                foreach (var job in groupJobs.Where(j => j.AssemblyLineId == mapping.AssemblyLineId))
                 {
-                    // Update scope properties to exactly match the department head's mapping
-                    lineJob.ScopeType = mapping.ScopeType;
-                    lineJob.AllowedTemplateIds = mapping.AllowedTemplateIds;
-                    lineJob.AllowedStepIds = mapping.AllowedStepIds;
-                    lineJob.ScopeSummary = mapping.ScopeSummary ?? (mapping.ScopeType == SmartTorque.Core.Enums.AllocationScopeType.FullProduct ? "Full Product" : null);
-                    lineJob.UpdatedAt = DateTime.UtcNow;
+                    job.ScopeType = mapping.ScopeType;
+                    job.AllowedTemplateIds = mapping.AllowedTemplateIds;
+                    job.AllowedStepIds = mapping.AllowedStepIds;
+                    job.ScopeSummary = mapping.ScopeSummary ?? (mapping.ScopeType == SmartTorque.Core.Enums.AllocationScopeType.FullProduct ? "Full Product" : null);
+                    job.UpdatedAt = DateTime.UtcNow;
                 }
-                else
+            }
+            else
+            {
+                // Multi-line product: keep unified jobs as FullProduct with AssemblyLineId = null so every mapped line
+                // projects its own abstracted view onto the SAME Job & JobUnits (single unified report per unit).
+                foreach (var job in groupJobs.Where(j => j.AssemblyLineId == null))
                 {
-                    // If there's an unassigned job without a line in this group, assign it to this line
-                    var unassignedJob = groupJobs.FirstOrDefault(j => j.AssemblyLineId == null);
-                    if (unassignedJob != null)
-                    {
-                        unassignedJob.AssemblyLineId = mapping.AssemblyLineId;
-                        unassignedJob.ScopeType = mapping.ScopeType;
-                        unassignedJob.AllowedTemplateIds = mapping.AllowedTemplateIds;
-                        unassignedJob.AllowedStepIds = mapping.AllowedStepIds;
-                        unassignedJob.ScopeSummary = mapping.ScopeSummary ?? (mapping.ScopeType == SmartTorque.Core.Enums.AllocationScopeType.FullProduct ? "Full Product" : null);
-                        unassignedJob.UpdatedAt = DateTime.UtcNow;
-                    }
-                    else
-                    {
-                        // Raise a job request in this assembly line using base root JobNo
-                        var templateJob = groupJobs.First();
-                        var rootMatch = System.Text.RegularExpressions.Regex.Match(templateJob.JobNo, @"^(JOB-\d{8}-\d{4})");
-                        var baseJobNo = rootMatch.Success ? rootMatch.Value : templateJob.JobNo.Split('-')[0];
-                        var lineCode = mapping.AssemblyLine?.AssemblyCode ?? $"L{mapping.AssemblyLineId}";
-                        var newJobNo = $"{baseJobNo}-{lineCode}";
-
-                        var attempt = 1;
-                        while (await _db.Jobs.AnyAsync(j => j.JobNo == newJobNo, ct) || _db.Jobs.Local.Any(j => j.JobNo == newJobNo))
-                        {
-                            newJobNo = $"{baseJobNo}-{lineCode}-P{attempt++}";
-                        }
-
-                        var newJob = new Job
-                        {
-                            JobNo = newJobNo,
-                            ProductId = productId,
-                            AssemblyLineId = mapping.AssemblyLineId,
-                            EstimatedWorkload = templateJob.EstimatedWorkload,
-                            ProductSerial = templateJob.ProductSerial,
-                            SalesOrder = templateJob.SalesOrder,
-                            PONo = templateJob.PONo,
-                            Quantity = templateJob.Quantity,
-                            Priority = templateJob.Priority,
-                            DueDate = templateJob.DueDate,
-                            Status = JobStatus.Pending,
-                            AssignmentMode = templateJob.AssignmentMode,
-                            ExecutionMode = templateJob.ExecutionMode,
-                            SourceBmRowId = templateJob.SourceBmRowId,
-                            ScopeType = mapping.ScopeType,
-                            AllowedTemplateIds = mapping.AllowedTemplateIds,
-                            AllowedStepIds = mapping.AllowedStepIds,
-                            ScopeSummary = mapping.ScopeSummary ?? (mapping.ScopeType == SmartTorque.Core.Enums.AllocationScopeType.FullProduct ? "Full Product" : null),
-                            CreatedAt = DateTime.UtcNow
-                        };
-
-                        for (var u = 1; u <= templateJob.Quantity; u++)
-                        {
-                            newJob.Units.Add(new JobUnit
-                            {
-                                UnitIndex = u,
-                                TokenNo = TokenGenerator.GenerateProductUnitToken(),
-                                Status = UnitAssemblyStatus.Pending,
-                                CreatedAt = DateTime.UtcNow
-                            });
-                        }
-
-                        _db.Jobs.Add(newJob);
-                        groupJobs.Add(newJob);
-                    }
+                    job.ScopeType = SmartTorque.Core.Enums.AllocationScopeType.FullProduct;
+                    job.AllowedTemplateIds = null;
+                    job.AllowedStepIds = null;
+                    job.ScopeSummary = "Full Product";
+                    job.UpdatedAt = DateTime.UtcNow;
                 }
             }
         }

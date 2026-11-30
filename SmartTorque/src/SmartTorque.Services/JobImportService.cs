@@ -894,52 +894,8 @@ public class JobImportService : IJobImportService
             var prod = products[row.ProductCode];
             var prodMappings = allLineMappings.Where(m => m.ProductId == prod.ProductId).ToList();
 
-            if (prodMappings.Count > 0)
-            {
-                // Create work order jobs for each mapped line/cell based on Dept Head mapping
-                for (var mIdx = 0; mIdx < prodMappings.Count; mIdx++)
-                {
-                    var mapping = prodMappings[mIdx];
-                    var jobNo = prodMappings.Count > 1 ? $"{jobNumbers[i]}-P{mIdx + 1}" : jobNumbers[i];
-
-                    var job = new Job
-                    {
-                        JobNo = jobNo,
-                        ProductId = prod.ProductId,
-                        AssemblyLineId = mapping.AssemblyLineId,
-                        EstimatedWorkload = 1.0m,
-                        ProductSerial = null,
-                        SalesOrder = row.SalesOrder,
-                        PONo = row.PONo,
-                        Quantity = row.Quantity,
-                        Priority = row.Priority,
-                        DueDate = row.DueDate,
-                        Status = JobStatus.Pending,
-                        AssignmentMode = AssignmentMode.Manual,
-                        ExecutionMode = ExecutionMode.Manual,
-                        SourceBmRowId = row.RowId,
-                        ScopeType = mapping.ScopeType,
-                        AllowedTemplateIds = mapping.AllowedTemplateIds,
-                        AllowedStepIds = mapping.AllowedStepIds,
-                        ScopeSummary = mapping.ScopeSummary ?? (mapping.ScopeType == AllocationScopeType.FullProduct ? "Full Product" : null),
-                        CreatedAt = DateTime.UtcNow
-                    };
-
-                    for (var u = 1; u <= row.Quantity; u++)
-                    {
-                        job.Units.Add(new JobUnit
-                        {
-                            UnitIndex = u,
-                            TokenNo = TokenGenerator.GenerateProductUnitToken(),
-                            Status = UnitAssemblyStatus.Pending,
-                            CreatedAt = DateTime.UtcNow
-                        });
-                    }
-
-                    createdJobs.Add(job);
-                }
-            }
-            else
+            // Always create ONE unified Job per order row (AssemblyLineId = null, FullProduct).
+            // Mapped lines see their abstracted scoped view dynamically; unmapped products stay at Department Level.
             {
                 var job = new Job
                 {
@@ -958,6 +914,8 @@ public class JobImportService : IJobImportService
                     ExecutionMode = ExecutionMode.Manual,
                     SourceBmRowId = row.RowId,
                     ScopeType = AllocationScopeType.FullProduct,
+                    AllowedTemplateIds = null,
+                    AllowedStepIds = null,
                     ScopeSummary = "Full Product",
                     CreatedAt = DateTime.UtcNow
                 };
@@ -2391,58 +2349,47 @@ public class JobImportService : IJobImportService
         Job resultJob;
         if (allMappings.Count > 1 && (!request.AssemblyLineId.HasValue || request.AssemblyLineId <= 0))
         {
-            // Granular work packages mapped across lines: raise requests in each respective assembly line
-            var jobNumbers = await AllocateJobNumbersAsync(allMappings.Count, ct);
-            var createdJobs = new List<Job>();
-
-            for (int i = 0; i < allMappings.Count; i++)
+            // Multi-line product: create ONE unified Job so all lines & Department Mode share the same JobUnits and single PRD report
+            var jobNumbers = await AllocateJobNumbersAsync(1, ct);
+            var job = new Job
             {
-                var mapping = allMappings[i];
-                var lineCode = mapping.AssemblyLine?.AssemblyCode ?? $"L{mapping.AssemblyLineId}";
-                var lineJobNo = $"{jobNumbers[0]}-{lineCode}";
+                JobNo = jobNumbers[0],
+                ProductId = prod.ProductId,
+                AssemblyLineId = null,
+                AssignedWorkerId = isAssigned ? request.AssignedWorkerId : null,
+                AssignedAt = assignedAt,
+                Status = status,
+                AssignmentMode = assignmentMode,
+                ExecutionMode = ExecutionMode.Manual,
+                EstimatedWorkload = request.EstimatedWorkload > 0 ? request.EstimatedWorkload : 1.0m,
+                ProductSerial = null,
+                SalesOrder = bmRow.SalesOrder,
+                PONo = bmRow.PONo,
+                Quantity = request.Quantity,
+                Priority = request.Priority,
+                DueDate = request.DueDate,
+                SourceBmRowId = bmRow.RowId,
+                ScopeType = AllocationScopeType.FullProduct,
+                AllowedTemplateIds = null,
+                AllowedStepIds = null,
+                ScopeSummary = "Full Product",
+                CreatedAt = DateTime.UtcNow
+            };
 
-                var job = new Job
+            for (var u = 1; u <= request.Quantity; u++)
+            {
+                job.Units.Add(new JobUnit
                 {
-                    JobNo = lineJobNo,
-                    ProductId = prod.ProductId,
-                    AssemblyLineId = mapping.AssemblyLineId,
-                    AssignedWorkerId = isAssigned ? request.AssignedWorkerId : null,
-                    AssignedAt = assignedAt,
-                    Status = status,
-                    AssignmentMode = assignmentMode,
-                    ExecutionMode = ExecutionMode.Manual,
-                    EstimatedWorkload = request.EstimatedWorkload > 0 ? request.EstimatedWorkload : 1.0m,
-                    ProductSerial = null,
-                    SalesOrder = bmRow.SalesOrder,
-                    PONo = bmRow.PONo,
-                    Quantity = request.Quantity,
-                    Priority = request.Priority,
-                    DueDate = request.DueDate,
-                    SourceBmRowId = bmRow.RowId,
-                    ScopeType = mapping.ScopeType,
-                    AllowedTemplateIds = mapping.AllowedTemplateIds,
-                    AllowedStepIds = mapping.AllowedStepIds,
-                    ScopeSummary = mapping.ScopeSummary ?? (mapping.ScopeType == AllocationScopeType.FullProduct ? "Full Product" : null),
+                    UnitIndex = u,
+                    TokenNo = TokenGenerator.GenerateProductUnitToken(),
+                    Status = UnitAssemblyStatus.Pending,
                     CreatedAt = DateTime.UtcNow
-                };
-
-                for (var u = 1; u <= request.Quantity; u++)
-                {
-                    job.Units.Add(new JobUnit
-                    {
-                        UnitIndex = u,
-                        TokenNo = TokenGenerator.GenerateProductUnitToken(),
-                        Status = UnitAssemblyStatus.Pending,
-                        CreatedAt = DateTime.UtcNow
-                    });
-                }
-
-                _db.Jobs.Add(job);
-                createdJobs.Add(job);
+                });
             }
 
+            _db.Jobs.Add(job);
             await _db.SaveChangesAsync(ct);
-            resultJob = createdJobs.First();
+            resultJob = job;
         }
         else
         {

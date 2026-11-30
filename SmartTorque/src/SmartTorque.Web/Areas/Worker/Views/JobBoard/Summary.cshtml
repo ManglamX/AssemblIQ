@@ -4,7 +4,25 @@
     var isAjax = Context.Request.Headers["X-Assembl-Shell"] == "1" || Context.Request.Headers["X-Requested-With"] == "XMLHttpRequest";
     Layout = isAjax ? "_WorkerSpaPartialLayout" : "_WorkerLayout";
     ViewData["Title"] = $"Session Summary — {Model.JobNo}";
-    var isPass = Model.FinalResult == SmartTorque.Core.Enums.SessionResult.Pass;
+    bool hasPending = Model.Steps.Any(s => s.AttemptNo == 0);
+    bool hasFail = Model.Steps.Any(s => s.AttemptNo > 0 && s.Result == StepResult.Fail);
+    bool isPass = Model.Steps.Count > 0 ? (!hasPending && !hasFail && Model.FinalResult == SmartTorque.Core.Enums.SessionResult.Pass)
+                                        : (Model.FinalResult == SmartTorque.Core.Enums.SessionResult.Pass);
+    string bannerCardClass = isPass
+        ? "bg-success-subtle border-start border-5 border-success"
+        : (hasFail ? "bg-danger-subtle border-start border-5 border-danger" : "bg-warning-subtle border-start border-5 border-warning");
+    string iconBgClass = isPass
+        ? "bg-success text-white"
+        : (hasFail ? "bg-danger text-white" : "bg-warning text-dark");
+    string iconClass = isPass
+        ? "bi-check-lg"
+        : (hasFail ? "bi-x-lg" : "bi-hourglass-split");
+    string titleColorClass = isPass
+        ? "text-success"
+        : (hasFail ? "text-danger" : "text-warning-emphasis");
+    string bannerTitle = isPass
+        ? "SESSION PASSED"
+        : (hasFail && hasPending ? "SESSION FAILED & PENDING" : (hasFail ? "SESSION FAILED / REWORK" : "SESSION PENDING / INCOMPLETE"));
 }
 
 <div class="container-fluid px-3 py-4" style="max-width: 1100px;">
@@ -19,15 +37,15 @@
     </div>
 
     <!-- Status Banner Card -->
-    <div class="card border-0 shadow-sm mb-4 @(isPass ? "bg-success-subtle border-start border-5 border-success" : "bg-danger-subtle border-start border-5 border-danger")">
+    <div class="card border-0 shadow-sm mb-4 @bannerCardClass">
         <div class="card-body p-4 d-flex flex-wrap align-items-center justify-content-between gap-3">
             <div class="d-flex align-items-center gap-3">
-                <div class="rounded-circle d-flex align-items-center justify-content-center @(isPass ? "bg-success text-white" : "bg-danger text-white")" style="width:64px;height:64px;font-size:2rem;">
-                    <i class="bi @(isPass ? "bi-check-lg" : "bi-x-lg")"></i>
+                <div class="rounded-circle d-flex align-items-center justify-content-center @iconBgClass" style="width:64px;height:64px;font-size:2rem;">
+                    <i class="bi @iconClass"></i>
                 </div>
                 <div>
-                    <h2 class="h4 fw-bold mb-1 @(isPass ? "text-success" : "text-danger")">
-                        @(isPass ? "SESSION PASSED" : "SESSION FAILED / REWORK")
+                    <h2 class="h4 fw-bold mb-1 @titleColorClass">
+                        @bannerTitle
                     </h2>
                     <p class="mb-0 text-muted">
                         Component: <strong>@Model.ComponentName</strong> (Unit @Model.UnitNo) &mdash; Product <code>@Model.ProductCode</code>
@@ -45,10 +63,22 @@
                         <i class="bi bi-shield-check me-1"></i> Quality Verified
                     </span>
                 }
-                else
+                else if (hasFail && hasPending)
+                {
+                    <span class="badge bg-danger fs-6 px-3 py-2 text-uppercase">
+                        <i class="bi bi-exclamation-triangle me-1"></i> Failed &amp; Pending
+                    </span>
+                }
+                else if (hasFail)
                 {
                     <span class="badge bg-danger fs-6 px-3 py-2 text-uppercase">
                         <i class="bi bi-exclamation-octagon me-1"></i> Flagged for Rework
+                    </span>
+                }
+                else
+                {
+                    <span class="badge bg-warning text-dark fs-6 px-3 py-2 text-uppercase">
+                        <i class="bi bi-hourglass-split me-1"></i> Pending Steps
                     </span>
                 }
             </div>
@@ -72,7 +102,7 @@
                 <div class="fs-5 fw-bold text-dark">
                     Unit #@Model.UnitNo
                 </div>
-                <div class="small text-muted">@Model.TemplateName (v@Model.TemplateVersion)</div>
+                <div class="small text-muted">@Model.TemplateName (v@(Model.TemplateVersion))</div>
             </div>
         </div>
         <div class="col-md-6 col-lg-3">
@@ -133,8 +163,9 @@
                         @foreach (var step in Model.Steps)
                         {
                             var unit = step.Instrument == InstrumentType.Torque ? "N·m" : "mm";
+                            var isNotAttempted = step.AttemptNo == 0;
                             var isStepPass = step.Result == StepResult.Pass;
-                            <tr class="@(isStepPass ? "" : "table-danger")">
+                            <tr class="@(isStepPass || isNotAttempted ? "" : "table-danger")">
                                 <td class="text-center fw-bold">@step.SequenceNo</td>
                                 <td>
                                     <span class="fw-semibold">@step.Label</span>
@@ -162,8 +193,8 @@
                                 <td class="text-center num small text-muted">
                                     [@step.LowerLimit.ToString("F2") &ndash; @step.UpperLimit.ToString("F2")]
                                 </td>
-                                <td class="text-end num fw-bold @(isStepPass ? "text-success" : "text-danger")">
-                                    @step.ActualValue.ToString("F2") <small class="fw-normal text-muted">@unit</small>
+                                <td class="text-end num fw-bold @(isNotAttempted ? "text-muted" : (isStepPass ? "text-success" : "text-danger"))">
+                                    @(isNotAttempted ? "—" : step.ActualValue.ToString("F2")) <small class="fw-normal text-muted">@(isNotAttempted ? "" : unit)</small>
                                 </td>
                                 <td class="text-center">
                                     <span class="badge @(step.AttemptNo > 1 ? "bg-warning text-dark" : "bg-light text-dark border")">
@@ -171,7 +202,11 @@
                                     </span>
                                 </td>
                                 <td class="text-center">
-                                    @if (isStepPass)
+                                    @if (isNotAttempted)
+                                    {
+                                        <span class="badge bg-secondary-subtle text-secondary text-uppercase">Pending</span>
+                                    }
+                                    else if (isStepPass)
                                     {
                                         <span class="badge bg-success text-uppercase"><i class="bi bi-check me-1"></i>Pass</span>
                                     }
