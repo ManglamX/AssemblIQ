@@ -2981,13 +2981,27 @@ else
                     localStorage.setItem('assembl_station_tool_type', 'vernier');
                 }
             }
+            function syncBleWithSystem() {
+                if (!window.tohnichiBle || window.tohnichiBle.isConnected || window.tohnichiBle.isUserInitiatedDisconnect) return;
+                window.tohnichiBle.autoReconnect(true).then(ok => {
+                    if (ok) {
+                        updateStationToolBanner();
+                        if (typeof syncModalBleUiState === 'function') syncModalBleUiState();
+                    }
+                });
+            }
+
             if (window.tohnichiBle) {
                 window.tohnichiBle.onStatusChange = updateStationToolBanner;
-                if (localStorage.getItem('assembl_ble_paired') === 'true' && !window.tohnichiBle.isConnected) {
-                    window.tohnichiBle.autoReconnect().then(ok => {
-                        if (ok) updateStationToolBanner();
-                    });
-                }
+                syncBleWithSystem();
+            }
+            window.addEventListener('focus', syncBleWithSystem);
+            document.addEventListener('visibilitychange', function () {
+                if (document.visibilityState === 'visible') syncBleWithSystem();
+            });
+            const pairingModalEl = document.getElementById('stationPairingModal');
+            if (pairingModalEl) {
+                pairingModalEl.addEventListener('show.bs.modal', syncBleWithSystem);
             }
             updateStationToolBanner();
 

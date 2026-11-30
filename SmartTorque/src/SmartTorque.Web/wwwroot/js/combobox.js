@@ -278,20 +278,19 @@
             }
         }, { passive: true });
 
-        // Input Click: open menu and allow immediate typing
+        // Input Click: first tap opens dropdown WITHOUT popping soft keyboard; second tap enables search typing
         input.addEventListener('click', function (e) {
             if (isTouchScroll) {
                 isTouchScroll = false;
                 return;
             }
             if (!isMenuOpen) {
+                input.readOnly = true;
                 openMenu();
-                input.readOnly = false;
-                if (input.value) {
-                    input.select();
-                }
+                input.blur();
             } else {
                 input.readOnly = false;
+                input.focus();
                 if (input.value) {
                     input.select();
                 }

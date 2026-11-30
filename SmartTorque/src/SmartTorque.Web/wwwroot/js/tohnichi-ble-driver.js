@@ -186,18 +186,18 @@ class TohnichiBleDriver {
     /**
      * Attempt automatic reconnection to a previously authorized BLE wrench without user gesture
      */
-    async autoReconnect() {
+    async autoReconnect(forceSystemCheck = false) {
         if (!this.isSupported()) return false;
-        if (this.isUserInitiatedDisconnect) return false;
+        if (this.isUserInitiatedDisconnect && !forceSystemCheck) return false;
         if (this.isConnected && this.device && this.device.gatt && this.device.gatt.connected) return true;
         if (this._isReconnecting) return false;
 
-        // Only auto-reconnect if the tool was previously paired by the operator
+        // Check if previously paired OR if caller requested a system/browser permitted device check
         const isPaired = localStorage.getItem('assembl_ble_paired') === 'true' || localStorage.getItem('assembl_ble_auto_connect') === 'true';
-        if (!isPaired) return false;
+        if (!isPaired && !forceSystemCheck) return false;
 
         this._isReconnecting = true;
-        this.updateStatus("Connecting...", "primary");
+        if (isPaired) this.updateStatus("Connecting...", "primary");
 
         try {
             let cemDevice = this.device;
@@ -208,11 +208,21 @@ class TohnichiBleDriver {
                     const targetSerial = localStorage.getItem('assembl_active_ble_serial');
                     const targetId = localStorage.getItem('assembl_active_ble_id');
 
-                    cemDevice = devices.find(d => 
+                    cemDevice = devices.find(d =>
                         (targetId && d.id === targetId) ||
                         (targetName && d.name === targetName) ||
                         (targetSerial && d.name && d.name.includes(targetSerial)) ||
-                        (d.name && (d.name.startsWith('CEM3') || d.name.toLowerCase().includes('esp') || d.name.toLowerCase().includes('tohnichi') || d.name.includes('BLE')))
+                        (d.name && (
+                            d.name.startsWith('CEM3') ||
+                            d.name.toLowerCase().includes('esp') ||
+                            d.name.toLowerCase().includes('tohnichi') ||
+                            d.name.toLowerCase().includes('u-wave') ||
+                            d.name.toLowerCase().includes('vernier') ||
+                            d.name.toLowerCase().includes('caliper') ||
+                            d.name.toLowerCase().includes('mitutoyo') ||
+                            d.name.toLowerCase().includes('assembliq') ||
+                            d.name.includes('BLE')
+                        ))
                     ) || (devices.length > 0 ? devices[0] : null);
                 } catch (devErr) {
                     console.warn("[Tohnichi BLE] getDevices error:", devErr);
@@ -221,11 +231,12 @@ class TohnichiBleDriver {
 
             if (!cemDevice) {
                 this._isReconnecting = false;
-                console.log("[Tohnichi BLE] No authorized Bluetooth device found in background cache. User gesture required to reconnect.");
+                if (isPaired) console.log("[Tohnichi BLE] No authorized Bluetooth device found in background cache. User gesture required to reconnect.");
                 return false;
             }
 
             console.log("[Tohnichi BLE] Auto-reconnecting to authorized device:", cemDevice.name);
+            this.isUserInitiatedDisconnect = false;
             this.device = cemDevice;
             this.toolSerial = this.device.name ? this.device.name.replace('CEM3-G-BT_', '').replace('_BLE', '') : (localStorage.getItem('assembl_active_ble_serial') || '704620P');
             this.bindDisconnectListener(this.device);
@@ -251,6 +262,22 @@ class TohnichiBleDriver {
             await this.txChar.startNotifications();
 
             this.isConnected = true;
+            try {
+                const devName = this.device.name || 'BLE-TOOL';
+                const isVernier = /u-wave|vernier|caliper|mitutoyo/i.test(devName);
+                localStorage.setItem('assembl_ble_paired', 'true');
+                localStorage.setItem('assembl_ble_auto_connect', 'true');
+                localStorage.setItem('assembl_active_ble_tool', devName);
+                localStorage.setItem('assembl_active_ble_serial', this.toolSerial);
+                localStorage.setItem('assembl_station_tool_type', 'ble');
+                if (isVernier) {
+                    localStorage.setItem('assembl_station_vernier_name', devName);
+                    localStorage.setItem('assembl_station_vernier_trans', this.toolSerial);
+                } else {
+                    localStorage.setItem('assembl_station_torque_name', devName);
+                    localStorage.setItem('assembl_station_torque_trans', this.toolSerial);
+                }
+            } catch (lsErr) { }
             this.updateStatus(`Connected: ${this.device.name}`, "success");
             console.log(`[Tohnichi BLE] Auto-reconnected to ${this.device.name}!`);
 
@@ -431,6 +458,22 @@ class TohnichiBleDriver {
         }
     }
 
+    /**
+     * Only forward readings when the operator is inside the Execution Cockpit.
+     */
+    emitReading(reading) {
+        const path = (typeof window !== 'undefined' && window.location && window.location.pathname)
+            ? window.location.pathname.toLowerCase()
+            : '';
+        if (!path.includes('/worker/jobboard/execute')) {
+            console.warn('[Tohnichi BLE] Reading ignored outside Execution Cockpit:', reading?.torque);
+            return;
+        }
+        if (typeof this.onReadingReceived === 'function') {
+            this.onReadingReceived(reading);
+        }
+    }
+
     parseAndEmitFrame(trimmed, dataView, protocol) {
         // If another protocol with the same ServiceUuid explicitly matches this frame's FrameStartFilter (e.g. DT1), prefer it
         if (trimmed && this.protocols && this.protocols.length > 0) {
@@ -516,9 +559,7 @@ class TohnichiBleDriver {
                     isPass: !!(passToken && judgment === passToken)
                 };
 
-                if (typeof this.onReadingReceived === 'function') {
-                    this.onReadingReceived(reading);
-                }
+                this.emitReading(reading);
                 return;
             } catch (err) {
                 console.warn(`[BLE Driver] Failed parsing frame with protocol '${p.name}':`, err);
@@ -548,9 +589,7 @@ class TohnichiBleDriver {
                     isPass: parts[6] === "OO"
                 };
 
-                if (typeof this.onReadingReceived === 'function') {
-                    this.onReadingReceived(reading);
-                }
+                this.emitReading(reading);
             }
             return;
         }
@@ -558,8 +597,8 @@ class TohnichiBleDriver {
         // Mitutoyo DT1 fallback if no protocol bound
         if (trimmed.startsWith("DT1") && trimmed.length >= 19) {
             const dtVal = parseFloat(trimmed.slice(7, 19));
-            if (!isNaN(dtVal) && typeof this.onReadingReceived === 'function') {
-                this.onReadingReceived({
+            if (!isNaN(dtVal)) {
+                this.emitReading({
                     rawFrame: trimmed,
                     counter: 1,
                     torque: dtVal,
@@ -578,8 +617,8 @@ class TohnichiBleDriver {
         const genericMatch = trimmed.match(/([+-]?\d+(?:\.\d+)?)/);
         if (genericMatch) {
             const val = parseFloat(genericMatch[1]);
-            if (!isNaN(val) && typeof this.onReadingReceived === 'function') {
-                this.onReadingReceived({
+            if (!isNaN(val)) {
+                this.emitReading({
                     rawFrame: trimmed,
                     counter: 1,
                     torque: val,

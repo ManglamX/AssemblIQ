@@ -40,6 +40,7 @@ public class JobController : Controller
 
     // GET /Job/UnitQrCode?token=PRD-...
     [HttpGet]
+    [Authorize(Roles = "Admin,Worker")]
     public IActionResult UnitQrCode(string token, int? pixels = 10)
     {
         if (string.IsNullOrWhiteSpace(token)) return BadRequest("Token is required.");

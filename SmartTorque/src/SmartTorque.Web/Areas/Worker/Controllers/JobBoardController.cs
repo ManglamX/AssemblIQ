@@ -84,12 +84,30 @@ public class JobBoardController : Controller
 
 
     [HttpGet]
+    private async Task CloseOpenCockpitWindowsAsync(string workerId)
+    {
+        if (string.IsNullOrEmpty(workerId)) return;
+        var openWindows = await _db.SessionActivityWindows
+            .Where(w => w.WorkerId == workerId && w.WindowEnd == null)
+            .ToListAsync();
+        if (openWindows.Count > 0)
+        {
+            var now = DateTime.UtcNow;
+            foreach (var w in openWindows)
+            {
+                w.WindowEnd = now;
+            }
+            await _db.SaveChangesAsync();
+        }
+    }
+
     public async Task<IActionResult> Index(string? filter = "my-jobs")
     {
         // Auto-release any job that remained on hold till the end of the day to the Open pool
         await _sessionService.ReleaseEndOfDayHeldJobsAsync();
 
         var workerId = CurrentUserId();
+        await CloseOpenCockpitWindowsAsync(workerId);
 
         var worker = await _db.Users
             .Include(u => u.CurrentAssemblyLine)
@@ -1215,6 +1233,21 @@ public class JobBoardController : Controller
                 return RedirectToAction(nameof(Summary), new { sessionId = state.SessionId });
             }
 
+            // Ensure an active cockpit window is open while the operator is in Execute
+            var hasOpenWindow = await _db.SessionActivityWindows
+                .AnyAsync(w => w.SessionId == state.SessionId && w.WindowEnd == null);
+            if (!hasOpenWindow && state.SessionStatus == SessionStatus.InProgress)
+            {
+                _db.SessionActivityWindows.Add(new SessionActivityWindow
+                {
+                    SessionId = state.SessionId,
+                    WorkerId = workerId,
+                    DeviceId = torqueDeviceId > 0 ? torqueDeviceId : (vernierDeviceId > 0 ? vernierDeviceId : null),
+                    WindowStart = DateTime.UtcNow
+                });
+                await _db.SaveChangesAsync();
+            }
+
 
 
             var execWorkerDeptId = await _db.Users.Where(u => u.Id == workerId).Select(u => u.DepartmentId).FirstOrDefaultAsync();
@@ -1328,6 +1361,7 @@ public class JobBoardController : Controller
     public async Task<IActionResult> History(string? filter = "all")
     {
         var workerId = CurrentUserId();
+        await CloseOpenCockpitWindowsAsync(workerId);
         var worker = await _db.Users
             .AsNoTracking()
             .FirstOrDefaultAsync(u => u.Id == workerId);
@@ -1362,6 +1396,7 @@ public class JobBoardController : Controller
     public async Task<IActionResult> Profile()
     {
         var workerId = CurrentUserId();
+        await CloseOpenCockpitWindowsAsync(workerId);
         var stats = await _sessionService.GetWorkerProfileStatsAsync(workerId);
         var user = await _db.Users
             .Include(u => u.Department)
@@ -1732,6 +1767,14 @@ public class JobBoardController : Controller
             if (!ownsSession)
             {
                 return Forbid();
+            }
+
+            var inCockpit = await _db.SessionActivityWindows
+                .AsNoTracking()
+                .AnyAsync(w => w.SessionId == command.SessionId.Value && w.WindowEnd == null);
+            if (!inCockpit)
+            {
+                return Json(new { success = false, message = "Reading rejected: Operator is outside the Execution Cockpit." });
             }
         }
 

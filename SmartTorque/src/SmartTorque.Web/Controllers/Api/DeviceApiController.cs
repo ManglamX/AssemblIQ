@@ -335,18 +335,27 @@ public class DeviceApiController : ControllerBase
             }
         }
 
-        // 4. Find active session for this device or requested session
+        // 4. Find active session for this device or requested session (only while inside Execution Cockpit)
         Session? session = null;
         if (dto.SessionId.HasValue)
         {
-            session = await _db.Sessions
-                .Include(s => s.Job)
-                    .ThenInclude(j => j.Product)
-                        .ThenInclude(p => p.Components)
-                .Include(s => s.ProductComponent)
-                    .ThenInclude(c => c.Template)
-                        .ThenInclude(t => t.Steps.OrderBy(st => st.SequenceNo))
-                .FirstOrDefaultAsync(s => s.SessionId == dto.SessionId.Value, ct);
+            var hasOpenWindow = await _db.SessionActivityWindows
+                .AsNoTracking()
+                .AnyAsync(w => w.SessionId == dto.SessionId.Value && w.WindowEnd == null, ct);
+
+            if (hasOpenWindow)
+            {
+                session = await _db.Sessions
+                    .Include(s => s.Job)
+                        .ThenInclude(j => j.Product)
+                            .ThenInclude(p => p.Components)
+                    .Include(s => s.ProductComponent)
+                        .ThenInclude(c => c.Template)
+                            .ThenInclude(t => t.Steps.OrderBy(st => st.SequenceNo))
+                    .FirstOrDefaultAsync(s => s.SessionId == dto.SessionId.Value &&
+                                              s.Status == SessionStatus.InProgress &&
+                                              s.Job.Status == JobStatus.InProgress, ct);
+            }
         }
 
         // 4a. Prioritize timeline window matching if reading has a timestamp (buffered / offline readings)
@@ -434,59 +443,12 @@ public class DeviceApiController : ControllerBase
             session = openWindow?.Session;
         }
 
-        // 4c. Fallback to currently bound session for real-time live readings (within active jobs only)
-        if (session == null)
-        {
-            session = await _db.Sessions
-                .Include(s => s.Job)
-                    .ThenInclude(j => j.Product)
-                        .ThenInclude(p => p.Components)
-                .Include(s => s.ProductComponent)
-                    .ThenInclude(c => c.Template)
-                        .ThenInclude(t => t.Steps.OrderBy(st => st.SequenceNo))
-                .OrderByDescending(s => s.StartTime)
-                .ThenByDescending(s => s.SessionId)
-                .FirstOrDefaultAsync(s => s.Status == SessionStatus.InProgress &&
-                                          s.Job.Status == JobStatus.InProgress &&
-                                         (s.TorqueDeviceId == device!.DeviceId || s.VernierDeviceId == device.DeviceId), ct);
-        }
-
-        if (session == null)
-        {
-            // Fallback: active session expecting this instrument type on active jobs only
-            session = await _db.Sessions
-                .Include(s => s.Job)
-                    .ThenInclude(j => j.Product)
-                        .ThenInclude(p => p.Components)
-                .Include(s => s.ProductComponent)
-                    .ThenInclude(c => c.Template)
-                        .ThenInclude(t => t.Steps.OrderBy(st => st.SequenceNo))
-                .OrderByDescending(s => s.StartTime)
-                .ThenByDescending(s => s.SessionId)
-                .FirstOrDefaultAsync(s => s.Status == SessionStatus.InProgress &&
-                                          s.Job.Status == JobStatus.InProgress, ct);
-
-            // Automatically bind device to this session so future readings are direct
-            if (session != null)
-            {
-                if (device!.InstrumentType == InstrumentType.Torque)
-                {
-                    session.TorqueDeviceId = device.DeviceId;
-                }
-                else if (device!.InstrumentType == InstrumentType.Vernier)
-                {
-                    session.VernierDeviceId = device.DeviceId;
-                }
-                await _db.SaveChangesAsync(ct);
-            }
-        }
-
         if (session == null)
         {
             return StatusCode(StatusCodes.Status202Accepted, new
             {
                 accepted = false,
-                reason = "NO_ACTIVE_SESSION",
+                reason = "OUTSIDE_COCKPIT",
                 transmitterId = device!.TransmitterId
             });
         }

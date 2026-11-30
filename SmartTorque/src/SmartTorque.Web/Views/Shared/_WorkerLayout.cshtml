@@ -124,19 +124,49 @@
                         Point any phone camera at this screen to open AssemblIQ directly on your Wi-Fi &mdash; no IP typing required!
                     </p>
 
+                    @{
+                        var reqHost = Context.Request.Host.Host;
+                        var resolvedHost = reqHost;
+                        if (string.Equals(reqHost, "localhost", StringComparison.OrdinalIgnoreCase) || reqHost == "127.0.0.1")
+                        {
+                            var activeIps = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+                                .Where(ni => ni.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up
+                                    && ni.NetworkInterfaceType != System.Net.NetworkInformation.NetworkInterfaceType.Loopback
+                                    && !ni.Description.Contains("VMware", StringComparison.OrdinalIgnoreCase)
+                                    && !ni.Description.Contains("Virtual", StringComparison.OrdinalIgnoreCase)
+                                    && !ni.Description.Contains("Hyper-V", StringComparison.OrdinalIgnoreCase))
+                                .SelectMany(ni => ni.GetIPProperties().UnicastAddresses
+                                    .Where(ua => ua.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && !System.Net.IPAddress.IsLoopback(ua.Address))
+                                    .Select(ua => new { ni.Name, Ip = ua.Address.ToString() }))
+                                .ToList();
+
+                            // Prefer Windows Mobile Hotspot (192.168.137.x) or Wi-Fi/Ethernet
+                            var preferred = activeIps.FirstOrDefault(x => x.Ip.StartsWith("192.168.137.", StringComparison.Ordinal))
+                                ?? activeIps.FirstOrDefault(x => x.Name.Contains("Wi-Fi", StringComparison.OrdinalIgnoreCase))
+                                ?? activeIps.FirstOrDefault();
+                            if (preferred != null)
+                            {
+                                resolvedHost = preferred.Ip;
+                            }
+                        }
+                        var portPart = Context.Request.Host.Port.HasValue ? $":{Context.Request.Host.Port.Value}" : "";
+                        var connectBaseUrl = $"{Context.Request.Scheme}://{resolvedHost}{portPart}";
+                        var connectTargetUrl = $"{connectBaseUrl}/Worker/JobBoard";
+                    }
+
                     <!-- QR Code Display -->
                     <div class="p-3 bg-light rounded-3 border d-inline-block shadow-sm mb-3">
-                        <img src="/Job/UnitQrCode?token=http://LAPTOP-Q6HH4N8U.local:5084/Worker/JobBoard"
+                        <img src="/Job/UnitQrCode?token=@Uri.EscapeDataString(connectTargetUrl)"
                              alt="Connect Phone QR"
                              style="width: 200px; height: 200px;" />
                     </div>
 
                     <div class="alert alert-secondary py-2 px-3 small font-monospace text-break mb-3">
-                        <i class="bi bi-link-45deg me-1"></i>http://LAPTOP-Q6HH4N8U.local:5084
+                        <i class="bi bi-link-45deg me-1"></i>@connectBaseUrl
                     </div>
 
                     <div class="d-flex justify-content-center gap-2">
-                        <button type="button" class="btn btn-sm btn-outline-secondary" onclick="navigator.clipboard.writeText('http://LAPTOP-Q6HH4N8U.local:5084'); this.innerHTML = '<i class=\'bi bi-check2\'></i> Copied!';">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" onclick="navigator.clipboard.writeText('@connectBaseUrl'); this.innerHTML = '<i class=\'bi bi-check2\'></i> Copied!';">
                             <i class="bi bi-clipboard me-1"></i>Copy URL
                         </button>
                         <button type="button" class="btn btn-sm btn-primary" data-bs-dismiss="modal">
@@ -203,6 +233,9 @@
                 }
 
                 const finalUrl = res.url || url;
+                if (window.tohnichiBle && !finalUrl.toLowerCase().includes('/worker/jobboard/execute')) {
+                    window.tohnichiBle.onReadingReceived = null;
+                }
                 const html = await res.text();
 
                 const parser = new DOMParser();
@@ -449,6 +482,7 @@
     (function () {
         function isTypingInput(el) {
             if (!el || !el.tagName) return false;
+            if (el.classList && el.classList.contains('combobox-input')) return false;
             var tag = el.tagName.toUpperCase();
             if (tag === 'TEXTAREA') return true;
             if (tag === 'INPUT') {

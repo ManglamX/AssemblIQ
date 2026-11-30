@@ -2680,6 +2680,10 @@
         }
 
         async function processIncomingWrenchReading(reading) {
+            if (!window.location.pathname.toLowerCase().includes('/worker/jobboard/execute')) {
+                console.warn("Reading ignored: not inside Execution Cockpit.");
+                return;
+            }
             if (isJobOnHold) {
                 console.warn("Wrench reading ignored because job is ON HOLD.");
                 const statusText = document.getElementById("live-status-text");
