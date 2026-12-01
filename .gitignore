@@ -12,3 +12,14 @@ SmartTorque/SmartTorque/
 architecture-diagram.md
 ARCHITECTURE-VISUAL.md
 .claude/settings.local.json
+.claude/
+.opencode/omnirush/inbox/chat-attachments/ses_e16ede60bffe7ZD1b0bFuys2yM
+.vscode/
+REDESIGN_IMPLEMENTATION_GUIDE.md
+README_RESTORE.md
+SmartTorqueDb_Backup_20261116.bak
+SmartTorqueDb_Data_Inserts.sql
+SmartTorqueDb_Schema_Idempotent.sql
+after_login.html
+login.html
+obj/verify-build/
