@@ -174,7 +174,9 @@ public record TemplateSummaryItemDto(
     int PassedSessions,
     int FailedSessions,
     decimal PassRate,
-    decimal FirstPassYield
+    decimal FirstPassYield,
+    decimal ReworkRate = 0m,
+    int TotalReworks = 0
 );
 
 public record StepFailureSummaryItemDto(
@@ -186,7 +188,13 @@ public record StepFailureSummaryItemDto(
     int TotalAttempts,
     int PassedAttempts,
     int FailedAttempts,
-    decimal FailureRate
+    decimal FailureRate,
+    int RetryCount = 0,
+    decimal RetryRate = 0m,
+    decimal TargetValue = 0m,
+    decimal MeanValue = 0m,
+    decimal StdDev = 0m,
+    decimal? Cpk = null
 );
 
 public record PassFailSummaryDto(
@@ -197,7 +205,11 @@ public record PassFailSummaryDto(
     decimal OverallPassRate,
     decimal FirstPassYield,
     List<TemplateSummaryItemDto> TemplateSummaries,
-    List<StepFailureSummaryItemDto> StepSummaries
+    List<StepFailureSummaryItemDto> StepSummaries,
+    decimal ReworkRate = 0m,
+    int TotalReworks = 0,
+    decimal DefectsPerUnit = 0m,
+    decimal? AvgCpk = null
 );
 
 public class WorkerPerformanceFilter

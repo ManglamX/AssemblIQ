@@ -989,6 +989,14 @@ public class ReportService : IReportService
             ? Math.Round((decimal)firstPassSessions / completedCount * 100m, 2)
             : 0m;
 
+        var totalReworks = sessions.Sum(s => s.ReworkCount);
+        var reworkedSessions = sessions.Count(s =>
+            (s.FinalResult == SmartTorque.Core.Enums.SessionResult.Pass || s.FinalResult == SmartTorque.Core.Enums.SessionResult.Fail) &&
+            (s.ReworkCount > 0 || s.Results.Any(r => r.Result == StepResult.Fail || r.AttemptNo > 1)));
+        var reworkRate = completedCount > 0
+            ? Math.Round((decimal)reworkedSessions / completedCount * 100m, 2)
+            : 0m;
+
         // Breakdown by Template
         var templateSummaries = sessions
             .GroupBy(s => new
@@ -1011,6 +1019,11 @@ public class ReportService : IReportService
                     s.ReworkCount == 0 &&
                     !s.Results.Any(r => r.Result == StepResult.Fail));
                 var tFpy = tCompleted > 0 ? Math.Round((decimal)tFpyCount / tCompleted * 100m, 2) : 0m;
+                var tTotalReworks = g.Sum(s => s.ReworkCount);
+                var tReworked = g.Count(s =>
+                    (s.FinalResult == SmartTorque.Core.Enums.SessionResult.Pass || s.FinalResult == SmartTorque.Core.Enums.SessionResult.Fail) &&
+                    (s.ReworkCount > 0 || s.Results.Any(r => r.Result == StepResult.Fail || r.AttemptNo > 1)));
+                var tReworkRate = tCompleted > 0 ? Math.Round((decimal)tReworked / tCompleted * 100m, 2) : 0m;
 
                 return new TemplateSummaryItemDto(
                     g.Key.TemplateId,
@@ -1021,7 +1034,9 @@ public class ReportService : IReportService
                     tPassed,
                     tFailed,
                     tPassRate,
-                    tFpy
+                    tFpy,
+                    tReworkRate,
+                    tTotalReworks
                 );
             })
             .OrderByDescending(t => t.TotalSessions)
@@ -1069,16 +1084,40 @@ public class ReportService : IReportService
                 TemplateName = r.Step.Template != null ? r.Step.Template.Name : "Unknown Template",
                 r.Step.SequenceNo,
                 r.Step.Label,
-                r.Step.Instrument
+                r.Step.Instrument,
+                r.Step.Target,
+                r.Step.ToleranceMinus,
+                r.Step.TolerancePlus,
+                r.Step.ToleranceMode
             })
             .Select(g =>
             {
                 var totalAttempts = g.Count();
                 var passedAttempts = g.Count(r => r.Result == StepResult.Pass);
                 var failedAttempts = g.Count(r => r.Result == StepResult.Fail);
+                var retryCount = g.Count(r => r.AttemptNo > 1);
                 var failureRate = totalAttempts > 0
                     ? Math.Round((decimal)failedAttempts / totalAttempts * 100m, 2)
                     : 0m;
+                var retryRate = totalAttempts > 0
+                    ? Math.Round((decimal)retryCount / totalAttempts * 100m, 2)
+                    : 0m;
+
+                var vals = g.Select(r => (double)r.ActualValue).ToList();
+                var mean = vals.Count > 0 ? vals.Average() : 0.0;
+                var variance = vals.Count > 1 ? vals.Sum(v => Math.Pow(v - mean, 2)) / (vals.Count - 1) : 0.0;
+                var stdDev = Math.Sqrt(variance);
+
+                decimal? cpk = null;
+                if (vals.Count >= 2 && stdDev > 0.0001)
+                {
+                    var first = g.First();
+                    var lo = first.LowerLimit;
+                    var hi = first.UpperLimit;
+                    var cpu = ((double)hi - mean) / (3.0 * stdDev);
+                    var cpl = (mean - (double)lo) / (3.0 * stdDev);
+                    cpk = Math.Round((decimal)Math.Min(cpu, cpl), 2);
+                }
 
                 return new StepFailureSummaryItemDto(
                     g.Key.StepId,
@@ -1089,13 +1128,27 @@ public class ReportService : IReportService
                     totalAttempts,
                     passedAttempts,
                     failedAttempts,
-                    failureRate
+                    failureRate,
+                    retryCount,
+                    retryRate,
+                    g.Key.Target,
+                    Math.Round((decimal)mean, 2),
+                    Math.Round((decimal)stdDev, 3),
+                    cpk
                 );
             })
-            .OrderByDescending(s => s.FailureRate)
-            .ThenByDescending(s => s.FailedAttempts)
+            .OrderByDescending(s => s.FailureRate + s.RetryRate)
+            .ThenBy(s => s.Cpk ?? 999m)
+            .ThenByDescending(s => s.FailedAttempts + s.RetryCount)
             .Take(50)
             .ToList();
+
+        var totalFailedStepAttempts = results.Count(r => r.Result == StepResult.Fail || r.AttemptNo > 1);
+        var defectsPerUnit = completedCount > 0
+            ? Math.Round((decimal)(totalFailedStepAttempts + totalReworks) / completedCount, 2)
+            : 0m;
+        var cpkValues = stepSummaries.Where(s => s.Cpk.HasValue).Select(s => s.Cpk!.Value).ToList();
+        decimal? avgCpk = cpkValues.Count > 0 ? Math.Round(cpkValues.Average(), 2) : null;
 
         return new PassFailSummaryDto(
             totalSessions,
@@ -1105,7 +1158,11 @@ public class ReportService : IReportService
             overallPassRate,
             fpy,
             templateSummaries,
-            stepSummaries
+            stepSummaries,
+            reworkRate,
+            totalReworks,
+            defectsPerUnit,
+            avgCpk
         );
     }
 

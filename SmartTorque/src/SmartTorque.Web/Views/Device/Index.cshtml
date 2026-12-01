@@ -503,6 +503,8 @@
                                             p.PassValue,
                                             p.DoubleTighteningValue,
                                             p.SyncLimitsCommandTemplate,
+                                            p.CommandDefinitionsJson,
+                                            p.ExecutionFlowsJson,
                                             p.IsBuiltIn
                                         });
                                         <tr>
@@ -599,16 +601,37 @@
 <div class="modal fade" id="bleProtocolModal" tabindex="-1" aria-labelledby="bleProtocolModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-xl modal-dialog-scrollable">
         <div class="modal-content shadow border-0" style="border-radius: 12px;">
-            <form asp-action="SaveProtocol" method="post" id="bleProtocolForm">
+            <form asp-action="SaveProtocol" method="post" id="bleProtocolForm" onsubmit="syncCommandsAndFlowsToForm()">
                 @Html.AntiForgeryToken()
                 <input type="hidden" name="BleProtocolId" id="protoId" value="0" />
+                <input type="hidden" name="CommandDefinitionsJson" id="protoCommandsJson" value="[]" />
+                <input type="hidden" name="ExecutionFlowsJson" id="protoFlowsJson" value="[]" />
                 <div class="modal-header bg-primary text-white py-3">
                     <h5 class="modal-title fw-bold" id="bleProtocolModalLabel">
                         <i class="bi bi-diagram-3 me-2"></i>BLE Protocol Mapping
                     </h5>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
-                <div class="modal-body p-4">
+                <div class="modal-body p-4" style="max-height: 78vh; overflow-y: auto;">
+                    <ul class="nav nav-tabs mb-3" id="protoModalTabs" role="tablist">
+                        <li class="nav-item" role="presentation">
+                            <button class="nav-link active fw-semibold small" id="tab-mapping-btn" data-bs-toggle="tab" data-bs-target="#tabProtoMapping" type="button" role="tab">
+                                <i class="bi bi-braces me-1"></i>1. Frame &amp; Field Mapping
+                            </button>
+                        </li>
+                        <li class="nav-item" role="presentation">
+                            <button class="nav-link fw-semibold small" id="tab-commands-btn" data-bs-toggle="tab" data-bs-target="#tabProtoCommands" type="button" role="tab">
+                                <i class="bi bi-arrow-left-right me-1"></i>2. TX / RX Commands <span class="badge bg-secondary-subtle text-dark ms-1" id="cmdCountBadge">0</span>
+                            </button>
+                        </li>
+                        <li class="nav-item" role="presentation">
+                            <button class="nav-link fw-semibold small" id="tab-flows-btn" data-bs-toggle="tab" data-bs-target="#tabProtoFlows" type="button" role="tab">
+                                <i class="bi bi-diagram-2 me-1"></i>3. Execution Flows <span class="badge bg-primary-subtle text-primary ms-1" id="flowCountBadge">0</span>
+                            </button>
+                        </li>
+                    </ul>
+                    <div class="tab-content" id="protoModalTabContent">
+                        <div class="tab-pane fade show active" id="tabProtoMapping" role="tabpanel">
                     <div class="row g-3">
                         <div class="col-md-5">
                             <label class="form-label small fw-bold">Protocol Name <span class="text-danger">*</span></label>
@@ -618,7 +641,7 @@
                             <label class="form-label small fw-bold">Instrument Scope</label>
                             <select name="SupportedInstrumentType" id="protoInstType" class="form-select form-select-sm">
                                 <option value="">Universal (Torque &amp; Vernier)</option>
-                                <option value="1">Torque Wrench (NÂ·m)</option>
+                                <option value="1">Torque Wrench (N·m)</option>
                                 <option value="2">Vernier Caliper (mm)</option>
                             </select>
                         </div>
@@ -637,34 +660,82 @@
                             <input type="text" name="TxCharUuid" id="protoTxUuid" class="form-control form-control-sm font-monospace" required placeholder="55df0002-a9b0-11e3-a5e2-000190f08f1e" maxlength="64" />
                         </div>
 
-                        <div class="col-12"><hr class="my-1" /><h6 class="fw-bold text-primary mb-0"><i class="bi bi-braces me-1"></i>2. Where the Reading Value Is in the Frame (Required)</h6></div>
+                        <div class="col-12">
+                            <hr class="my-1" />
+                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                <h6 class="fw-bold text-primary mb-0"><i class="bi bi-braces me-1"></i>2. Total Frame Size &amp; Important Field Locations</h6>
+                                <div class="form-check form-switch mb-0">
+                                    <input class="form-check-input" type="checkbox" id="protoValueOnlyMode" onchange="toggleValueOnlyMode()">
+                                    <label class="form-check-label small fw-bold text-dark" for="protoValueOnlyMode">Value Only Mode (Omit all other fields)</label>
+                                </div>
+                            </div>
+                        </div>
                         <div class="col-md-3">
                             <label class="form-label small fw-bold">Frame Format</label>
-                            <select name="FrameFormat" id="protoFormat" class="form-select form-select-sm" onchange="toggleFormatFields()">
+                            <select name="FrameFormat" id="protoFormat" class="form-select form-select-sm" onchange="toggleFormatFields(); renderImaginaryFrame();">
                                 <option value="Delimited">Delimited (CSV / Token)</option>
-                                <option value="FixedPosition">Character Positions (Manual 1-N)</option>
+                                <option value="FixedPosition">Fixed Position (1-N)</option>
                                 <option value="Regex">Regex Capture Group</option>
                                 <option value="Json">JSON Payload</option>
                                 <option value="HexBytes">Hex / Binary Bytes</option>
                             </select>
                         </div>
-                        <div class="col-md-3" id="wrapDelim">
+                        <div class="col-md-2" id="wrapDelim">
                             <label class="form-label small fw-bold">Delimiter</label>
-                            <input type="text" name="Delimiter" id="protoDelim" class="form-control form-control-sm font-monospace" value="," />
+                            <input type="text" name="Delimiter" id="protoDelim" class="form-control form-control-sm font-monospace" value="," oninput="renderImaginaryFrame()" />
                         </div>
                         <div class="col-md-5 d-none" id="wrapRegex">
                             <label class="form-label small fw-bold">Regex Pattern</label>
-                            <input type="text" name="RegexPattern" id="protoRegex" class="form-control form-control-sm font-monospace" placeholder="([+-]?\d+(?:\.\d+)?)\s*(mm|nm)?" />
+                            <input type="text" name="RegexPattern" id="protoRegex" class="form-control form-control-sm font-monospace" placeholder="([+-]?\d+(?:\.\d+)?)\s*(mm|nm)?" oninput="renderImaginaryFrame()" />
                         </div>
-                        <div class="col-md-4">
-                            <label class="form-label small fw-bold">Reading Value Field <span class="text-danger">*</span></label>
-                            <input type="text" name="ValueField" id="protoValueField" class="form-control form-control-sm font-monospace" required placeholder="e.g. 8-13 (manual pos) or 2 (CSV index)" />
-                            <small class="text-muted" style="font-size:0.68rem;">Manual range like <code>8-13</code>, CSV index like <code>2</code>, or JSON key</small>
+                        <div class="col-md-2">
+                            <label class="form-label small fw-bold">Total Frame Size</label>
+                            <input type="number" id="protoTotalSize" class="form-control form-control-sm font-monospace" min="1" max="128" value="10" oninput="renderImaginaryFrame()" title="Total tokens (CSV) or characters/bytes (FixedPos/Hex)" />
+                        </div>
+                        <div class="col-md-5">
+                            <label class="form-label small fw-bold">Reading Value Location <span class="text-danger">*</span></label>
+                            <input type="text" name="ValueField" id="protoValueField" class="form-control form-control-sm font-monospace" required placeholder="e.g. 2 (CSV) or 8-13 (FixedPos)" oninput="renderImaginaryFrame()" />
                         </div>
 
-                        <details class="col-12 mt-2 border rounded p-3 bg-light-subtle">
+                        <!-- Important Optional Locations -->
+                        <div class="col-md-2 optional-loc-field">
+                            <label class="form-label small fw-semibold">Unit Location</label>
+                            <input type="text" name="UnitField" id="protoUnitField" class="form-control form-control-sm font-monospace" placeholder="e.g. 3" oninput="renderImaginaryFrame()" />
+                        </div>
+                        <div class="col-md-2 optional-loc-field">
+                            <label class="form-label small fw-semibold">Counter Location</label>
+                            <input type="text" name="CounterField" id="protoCounterField" class="form-control form-control-sm font-monospace" placeholder="e.g. 1" oninput="renderImaginaryFrame()" />
+                        </div>
+                        <div class="col-md-3 optional-loc-field">
+                            <label class="form-label small fw-semibold">Tool Serial Location</label>
+                            <input type="text" name="ToolSerialField" id="protoSerialField" class="form-control form-control-sm font-monospace" placeholder="e.g. 7 (optional)" oninput="renderImaginaryFrame()" />
+                        </div>
+                        <div class="col-md-2 optional-loc-field">
+                            <label class="form-label small fw-semibold">Angle Location</label>
+                            <input type="text" name="AngleField" id="protoAngleField" class="form-control form-control-sm font-monospace" placeholder="e.g. 4" oninput="renderImaginaryFrame()" />
+                        </div>
+                        <div class="col-md-3 optional-loc-field">
+                            <label class="form-label small fw-semibold">Judgment Location</label>
+                            <input type="text" name="JudgmentField" id="protoJudgmentField" class="form-control form-control-sm font-monospace" placeholder="e.g. 6" oninput="renderImaginaryFrame()" />
+                        </div>
+
+                        <!-- Imaginary Complete Frame & Capture Preview -->
+                        <div class="col-12">
+                            <div class="p-3 border rounded bg-light">
+                                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                                    <span class="small fw-bold text-dark">
+                                        <i class="bi bi-eye me-1 text-primary"></i>Imaginary Complete Frame &amp; Highlighted Capture Preview
+                                    </span>
+                                    <span class="badge bg-primary-subtle text-primary border border-primary-subtle" id="imgFrameSummaryBadge">10 slots</span>
+                                </div>
+                                <div id="imgFrameSlots" class="d-flex flex-wrap gap-1 mb-2"></div>
+                                <div id="imgCaptureChips" class="d-flex flex-wrap gap-2 small"></div>
+                            </div>
+                        </div>
+
+                        <details class="col-12 mt-1 border rounded p-3 bg-light-subtle">
                             <summary class="fw-bold small text-secondary" style="cursor: pointer;">
-                                <i class="bi bi-sliders me-1"></i>Optional / Advanced Fields (Tool Serial, Counter, Poka-Yoke &amp; Limit Sync)
+                                <i class="bi bi-sliders me-1"></i>Optional / Advanced Settings (Poka-Yoke, Limit Sync &amp; Filters)
                             </summary>
                             <div class="row g-2 mt-2">
                                 <div class="col-md-6">
@@ -688,34 +759,14 @@
                                     <input type="number" step="any" name="ValueMultiplier" id="protoMultiplier" class="form-control form-control-sm font-monospace" value="1" />
                                 </div>
                                 <div class="col-md-2">
-                                    <label class="form-label small fw-semibold">Sequence / Counter</label>
-                                    <input type="text" name="CounterField" id="protoCounterField" class="form-control form-control-sm font-monospace" placeholder="Optional" />
-                                </div>
-                                <div class="col-md-2">
-                                    <label class="form-label small fw-semibold">Unit</label>
-                                    <input type="text" name="UnitField" id="protoUnitField" class="form-control form-control-sm font-monospace" placeholder="Optional" />
-                                </div>
-                                <div class="col-md-3">
-                                    <label class="form-label small fw-semibold">Tool Serial / Transmitter</label>
-                                    <input type="text" name="ToolSerialField" id="protoSerialField" class="form-control form-control-sm font-monospace" placeholder="Falls back to BLE name" />
-                                </div>
-                                <div class="col-md-2">
-                                    <label class="form-label small fw-semibold">Angle</label>
-                                    <input type="text" name="AngleField" id="protoAngleField" class="form-control form-control-sm font-monospace" placeholder="Optional" />
-                                </div>
-                                <div class="col-md-2">
-                                    <label class="form-label small fw-semibold">Judgment</label>
-                                    <input type="text" name="JudgmentField" id="protoJudgmentField" class="form-control form-control-sm font-monospace" placeholder="Optional" />
-                                </div>
-                                <div class="col-md-2">
                                     <label class="form-label small fw-semibold">Pass Token</label>
                                     <input type="text" name="PassValue" id="protoPassValue" class="form-control form-control-sm font-monospace" placeholder="e.g. OO" />
                                 </div>
-                                <div class="col-md-3">
+                                <div class="col-md-2">
                                     <label class="form-label small fw-semibold">Double-Hit Token</label>
                                     <input type="text" name="DoubleTighteningValue" id="protoDoubleValue" class="form-control form-control-sm font-monospace" placeholder="e.g. D" />
                                 </div>
-                                <div class="col-md-6">
+                                <div class="col-md-12">
                                     <label class="form-label small fw-semibold">Limit Sync Command</label>
                                     <input type="text" name="SyncLimitsCommandTemplate" id="protoSyncCmd" class="form-control form-control-sm font-monospace" placeholder="e.g. AT037,{HIGH},{LOW}\r\n" maxlength="200" />
                                 </div>
@@ -723,7 +774,7 @@
                         </details>
 
                         <!-- Live Frame Tester -->
-                        <div class="col-12 mt-3">
+                        <div class="col-12 mt-2">
                             <div class="p-3 bg-light rounded border">
                                 <div class="d-flex justify-content-between align-items-center mb-2">
                                     <span class="fw-bold small text-dark"><i class="bi bi-terminal me-1 text-primary"></i>Live Frame Mapping Tester</span>
@@ -733,10 +784,67 @@
                                 </div>
                                 <div class="row g-2 align-items-center">
                                     <div class="col-md-6">
-                                        <input type="text" id="testRawFrameInput" class="form-control form-control-sm font-monospace" value="RE,001,+024.8,nm,+092,deg,OO,704620P,26/11/16,22:00:00" placeholder="Paste sample raw frame from BLE tool..." />
+                                        <input type="text" id="testRawFrameInput" class="form-control form-control-sm font-monospace" value="RE,001,+024.8,nm,+092,deg,OO,704620P,26/11/16,22:00:00" placeholder="Paste sample raw frame from BLE tool..." oninput="renderImaginaryFrame()" />
                                     </div>
                                     <div class="col-md-6">
                                         <pre id="testFrameOutput" class="mb-0 p-2 bg-white border rounded small font-monospace text-success" style="font-size: 0.72rem; max-height: 85px; overflow: auto;">Click "Test Frame" to preview cockpit reading...</pre>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                        </div>
+
+                        <!-- TAB 2: TX / RX COMMANDS -->
+                        <div class="tab-pane fade" id="tabProtoCommands" role="tabpanel">
+                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                                <div>
+                                    <h6 class="fw-bold text-primary mb-0"><i class="bi bi-arrow-left-right me-1"></i>Outgoing TX Commands &amp; Expected RX Responses</h6>
+                                    <small class="text-muted">Define frames sent to the device (e.g. <code>AT037,{HIGH},{LOW}\r\n</code>) and how the cockpit interprets ACK/Error replies.</small>
+                                </div>
+                                <div class="d-flex gap-2">
+                                    <button type="button" class="btn btn-outline-secondary btn-sm" onclick="loadTohnichiBtdPreset()">
+                                        <i class="bi bi-wrench me-1"></i>Load Tohnichi BTD Preset
+                                    </button>
+                                    <button type="button" class="btn btn-primary btn-sm" onclick="addProtoCommand()">
+                                        <i class="bi bi-plus-lg me-1"></i>Add Command
+                                    </button>
+                                </div>
+                            </div>
+                            <div id="protoCommandsList" class="d-flex flex-column gap-2"></div>
+                        </div>
+
+                        <!-- TAB 3: EXECUTION FLOWS (OmniBridge-style Flow Runner + Terminal) -->
+                        <div class="tab-pane fade" id="tabProtoFlows" role="tabpanel">
+                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                                <div class="d-flex align-items-center gap-2">
+                                    <h6 class="fw-bold text-primary mb-0"><i class="bi bi-diagram-2 me-1"></i>Execution Flow</h6>
+                                    <input type="text" id="flowSearchInput" class="form-control form-control-sm" style="width: 190px;" placeholder="search flows..." oninput="renderProtoFlows()" />
+                                </div>
+                                <div class="d-flex align-items-center gap-2">
+                                    <select id="flowRunModeSelect" class="form-select form-select-sm" style="width: 210px;" title="Choose whether to simulate manual responses or send to a connected BLE wrench">
+                                        <option value="sim">Simulated (Manual Spec)</option>
+                                        <option value="ble">Live BLE Wrench (Web Bluetooth)</option>
+                                    </select>
+                                    <button type="button" class="btn btn-primary btn-sm" onclick="addProtoFlow()">
+                                        <i class="bi bi-plus-lg me-1"></i>+ Flow
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="row g-3">
+                                <div class="col-lg-7" style="max-height: 52vh; overflow-y: auto;">
+                                    <div id="protoFlowsList" class="d-flex flex-column gap-3"></div>
+                                </div>
+                                <div class="col-lg-5">
+                                    <div class="border rounded overflow-hidden bg-dark text-light d-flex flex-column" style="height: 52vh;">
+                                        <div class="d-flex justify-content-between align-items-center px-3 py-2 bg-black border-bottom border-secondary">
+                                            <span class="small fw-bold font-monospace"><i class="bi bi-terminal-fill me-1 text-info"></i>Terminal</span>
+                                            <div class="d-flex gap-1">
+                                                <button type="button" class="btn btn-outline-light btn-sm py-0 px-2" style="font-size: 0.72rem;" onclick="copyFlowTerminal()">Copy</button>
+                                                <button type="button" class="btn btn-outline-light btn-sm py-0 px-2" style="font-size: 0.72rem;" onclick="clearFlowTerminal()">Clear</button>
+                                            </div>
+                                        </div>
+                                        <pre id="flowTerminalLog" class="mb-0 p-2 small font-monospace flex-grow-1" style="font-size: 0.72rem; overflow-y: auto; white-space: pre-wrap; color: #e2e8f0;">Ready. Click "▶ Run" on any flow to verify TX/RX and cockpit parsing...</pre>
                                     </div>
                                 </div>
                             </div>
@@ -937,10 +1045,131 @@
             ? '<i class="bi bi-sliders me-2"></i>Edit BLE Protocol: ' + proto.Name
             : '<i class="bi bi-plus-circle me-2"></i>New BLE Protocol Mapping';
         toggleFormatFields();
+        const hasOnlyValue = proto && proto.ValueField && !proto.UnitField && !proto.CounterField && !proto.ToolSerialField && !proto.AngleField && !proto.JudgmentField;
+        const valOnlyChk = document.getElementById('protoValueOnlyMode');
+        if (valOnlyChk) valOnlyChk.checked = !!hasOnlyValue;
+        toggleValueOnlyMode(false);
+        renderImaginaryFrame();
+
+        // Load Commands & Execution Flows
+        try { protoCommands = proto?.CommandDefinitionsJson ? JSON.parse(proto.CommandDefinitionsJson) : []; } catch { protoCommands = []; }
+        try { protoFlows = proto?.ExecutionFlowsJson ? JSON.parse(proto.ExecutionFlowsJson) : []; } catch { protoFlows = []; }
+        if (!Array.isArray(protoCommands)) protoCommands = [];
+        if (!Array.isArray(protoFlows)) protoFlows = [];
+        renderProtoCommands();
+        renderProtoFlows();
+        syncCommandsAndFlowsToForm();
+        const firstTab = document.getElementById('tab-mapping-btn');
+        if (firstTab) bootstrap.Tab.getOrCreateInstance(firstTab).show();
+
         new bootstrap.Modal(document.getElementById('bleProtocolModal')).show();
     }
 
+    function toggleValueOnlyMode(clearFields = true) {
+        const isValOnly = document.getElementById('protoValueOnlyMode')?.checked;
+        document.querySelectorAll('.optional-loc-field').forEach(el => {
+            el.classList.toggle('d-none', !!isValOnly);
+        });
+        if (isValOnly && clearFields) {
+            ['protoUnitField', 'protoCounterField', 'protoSerialField', 'protoAngleField', 'protoJudgmentField'].forEach(id => {
+                const inp = document.getElementById(id);
+                if (inp) inp.value = '';
+            });
+        }
+        renderImaginaryFrame();
+    }
+
+    function escapeHtml(str) {
+        return String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function renderImaginaryFrame() {
+        const fmt = document.getElementById('protoFormat')?.value || 'Delimited';
+        const delim = document.getElementById('protoDelim')?.value || ',';
+        const rawSample = (document.getElementById('testRawFrameInput')?.value || '').trim();
+        const totalSizeInput = parseInt(document.getElementById('protoTotalSize')?.value || '10', 10);
+
+        const mappings = [
+            { label: 'Reading Value', spec: document.getElementById('protoValueField')?.value.trim(), color: '#dc2626', bg: '#fef2f2' },
+            { label: 'Unit', spec: document.getElementById('protoUnitField')?.value.trim(), color: '#2563eb', bg: '#eff6ff' },
+            { label: 'Counter', spec: document.getElementById('protoCounterField')?.value.trim(), color: '#7c3aed', bg: '#f5f3ff' },
+            { label: 'Serial', spec: document.getElementById('protoSerialField')?.value.trim(), color: '#059669', bg: '#ecfdf5' },
+            { label: 'Angle', spec: document.getElementById('protoAngleField')?.value.trim(), color: '#d97706', bg: '#fffbeb' },
+            { label: 'Judgment', spec: document.getElementById('protoJudgmentField')?.value.trim(), color: '#0891b2', bg: '#ecfeff' }
+        ].filter(m => m.spec);
+
+        const slotsEl = document.getElementById('imgFrameSlots');
+        const chipsEl = document.getElementById('imgCaptureChips');
+        const badgeEl = document.getElementById('imgFrameSummaryBadge');
+        if (!slotsEl || !chipsEl) return;
+
+        slotsEl.innerHTML = '';
+        chipsEl.innerHTML = '';
+
+        if (fmt === 'Delimited') {
+            const sampleParts = rawSample ? rawSample.split(delim) : [];
+            const maxIdx = Math.max(
+                isNaN(totalSizeInput) ? 10 : totalSizeInput,
+                sampleParts.length,
+                ...mappings.map(m => (parseInt(m.spec, 10) || 0) + 1)
+            );
+            if (badgeEl) badgeEl.textContent = `${maxIdx} tokens (Delimited "${delim}")`;
+
+            for (let i = 0; i < maxIdx; i++) {
+                const match = mappings.find(m => parseInt(m.spec, 10) === i);
+                const valText = sampleParts[i] !== undefined ? sampleParts[i] : `[${i}]`;
+                const div = document.createElement('div');
+                div.className = 'px-2 py-1 rounded border font-monospace text-center';
+                div.style.cssText = match
+                    ? `background:${match.bg}; border-color:${match.color} !important; border-bottom:3px solid ${match.color} !important; font-size:0.74rem; min-width:54px;`
+                    : 'background:#ffffff; font-size:0.74rem; min-width:44px; opacity:0.7;';
+                div.innerHTML = `<div style="font-size:0.62rem; color:${match ? match.color : '#64748b'}; font-weight:700;">#${i}${match ? ' ' + escapeHtml(match.label) : ''}</div><div class="fw-bold text-dark">${escapeHtml(valText)}</div>`;
+                slotsEl.appendChild(div);
+            }
+            mappings.forEach(m => {
+                const idx = parseInt(m.spec, 10);
+                const captured = !isNaN(idx) && sampleParts[idx] !== undefined ? sampleParts[idx] : `Token #${m.spec}`;
+                chipsEl.innerHTML += `<span class="badge border" style="background:${m.bg}; color:${m.color}; border-color:${m.color} !important;">${escapeHtml(m.label)}: <strong>${escapeHtml(captured)}</strong></span>`;
+            });
+        } else if (fmt === 'FixedPosition') {
+            const len = Math.max(isNaN(totalSizeInput) ? 19 : totalSizeInput, rawSample.length);
+            if (badgeEl) badgeEl.textContent = `${len} chars (1-N Fixed Position)`;
+            const parseRange = (s) => {
+                const d = s.indexOf('-');
+                if (d > 0) return [parseInt(s.slice(0, d), 10), parseInt(s.slice(d + 1), 10)];
+                const p = parseInt(s, 10);
+                return [p, p];
+            };
+            for (let pos = 1; pos <= len; pos++) {
+                const match = mappings.find(m => {
+                    const [a, b] = parseRange(m.spec);
+                    return !isNaN(a) && !isNaN(b) && pos >= a && pos <= b;
+                });
+                const ch = rawSample[pos - 1] ?? '_';
+                const div = document.createElement('div');
+                div.className = 'px-1 py-0.5 rounded border font-monospace text-center';
+                div.style.cssText = match
+                    ? `background:${match.bg}; border-color:${match.color} !important; font-size:0.72rem; min-width:24px;`
+                    : 'background:#ffffff; font-size:0.72rem; min-width:24px; opacity:0.65;';
+                div.title = match ? `${match.label} (pos ${pos})` : `Pos ${pos}`;
+                div.innerHTML = `<div style="font-size:0.55rem; color:${match ? match.color : '#64748b'};">${pos}</div><div class="fw-bold text-dark">${escapeHtml(ch)}</div>`;
+                slotsEl.appendChild(div);
+            }
+            mappings.forEach(m => {
+                const [a, b] = parseRange(m.spec);
+                const captured = (!isNaN(a) && !isNaN(b) && rawSample.length >= b) ? rawSample.slice(a - 1, b).trim() : `Pos ${m.spec}`;
+                chipsEl.innerHTML += `<span class="badge border" style="background:${m.bg}; color:${m.color}; border-color:${m.color} !important;">${escapeHtml(m.label)} (${escapeHtml(m.spec)}): <strong>${escapeHtml(captured)}</strong></span>`;
+            });
+        } else {
+            if (badgeEl) badgeEl.textContent = fmt;
+            mappings.forEach(m => {
+                chipsEl.innerHTML += `<span class="badge border" style="background:${m.bg}; color:${m.color}; border-color:${m.color} !important;">${escapeHtml(m.label)}: <strong>${escapeHtml(m.spec)}</strong></span>`;
+            });
+        }
+    }
+
     function testBleFrameMapping() {
+        renderImaginaryFrame();
         const raw = (document.getElementById('testRawFrameInput')?.value || '').trim();
         const outEl = document.getElementById('testFrameOutput');
         const fmt = document.getElementById('protoFormat').value;
@@ -986,7 +1215,16 @@
             } else if (fmt === 'Json') {
                 const obj = JSON.parse(raw);
                 extract = (spec) => (spec !== '' && spec != null) ? spec.split('.').reduce((a, k) => a?.[k], obj) : undefined;
+            } else if (fmt === 'HexBytes') {
+                const bytes = raw.trim().split(/\s+/).map(b => parseInt(b, 16));
+                extract = (spec) => {
+                    if (!spec) return undefined;
+                    const [a, b] = String(spec).split('-').map(x => parseInt(x, 10));
+                    if (!isNaN(a) && !isNaN(b) && b === a + 1) return (bytes[a] << 8) | bytes[b];
+                    return !isNaN(a) ? bytes[a] : undefined;
+                };
             }
+
             const rawVal = extract(document.getElementById('protoValueField').value);
             const val = parseFloat(rawVal) * mult;
             if (isNaN(val)) throw new Error('Parsed torque/value is NaN (raw: ' + rawVal + ')');
@@ -1009,6 +1247,293 @@
             outEl.className = 'mb-0 p-2 bg-white border rounded small font-monospace text-danger';
             outEl.textContent = 'Error: ' + err.message;
         }
+    }
+
+    // ── TX/RX COMMANDS & EXECUTION FLOWS STUDIO ──────────────────────────────
+    let protoCommands = [];
+    let protoFlows = [];
+
+    function syncCommandsAndFlowsToForm() {
+        document.getElementById('protoCommandsJson').value = JSON.stringify(protoCommands || []);
+        document.getElementById('protoFlowsJson').value = JSON.stringify(protoFlows || []);
+        const cmdBadge = document.getElementById('cmdCountBadge');
+        const flowBadge = document.getElementById('flowCountBadge');
+        if (cmdBadge) cmdBadge.textContent = (protoCommands || []).length;
+        if (flowBadge) flowBadge.textContent = (protoFlows || []).length;
+    }
+
+    function loadTohnichiBtdPreset() {
+        protoCommands = [
+            { id: 'cmd_at037', name: 'Set Torque Limits (AT037)', txTemplate: 'AT037,{HIGH},{LOW}\\r\\n', expectedOk: 'RE003,OK', expectedError: 'RE004,ERROR|E10', cockpitAction: 'SyncTargetLimits', description: 'Registers upper & lower limits on CEM3-G-BT (BTD).' },
+            { id: 'cmd_at008', name: 'Set Torque Unit (AT008)', txTemplate: 'AT008,{UNIT_CODE}\\r\\n', expectedOk: 'RE003,OK', expectedError: 'RE004,ERROR|E10', cockpitAction: 'AdjustUnitScale', description: '06=N·m, 02=kgf·cm, 03=kgf·m, 08=lbf·in, 09=lbf·ft.' }
+        ];
+        protoFlows = [
+            {
+                id: 'flow_btd_limit_sync', name: 'BTD Limit Sync & Handshake (AT037)', group: 'Tohnichi BTD',
+                steps: [
+                    { type: 'tx', label: 'Send Upper & Lower Limits', payload: 'AT037,027.0,023.0\\r\\n' },
+                    { type: 'rx_expect', label: 'Expect Wrench ACK', payload: 'RE003,OK' },
+                    { type: 'delay', label: 'Manual 200ms Inter-Command Wait', delayMs: 200 }
+                ]
+            },
+            {
+                id: 'flow_btd_unit_nm', name: 'Set Measurement Unit to N·m (AT008)', group: 'Tohnichi BTD',
+                steps: [
+                    { type: 'tx', label: 'Send Unit Code 06 (N·m)', payload: 'AT008,06\\r\\n' },
+                    { type: 'rx_expect', label: 'Expect Wrench ACK', payload: 'RE003,OK' },
+                    { type: 'delay', label: 'Manual 200ms Inter-Command Wait', delayMs: 200 }
+                ]
+            },
+            {
+                id: 'flow_df1_capture', name: 'DF-1 Tightening Telemetry & Cockpit Parse', group: 'Tohnichi DF-1',
+                steps: [
+                    { type: 'rx_parse', label: 'Receive DF-1 Tightening Frame', payload: 'RE,001,+025.0,nm,OO,704620P,26/11/16,22:00:00' }
+                ]
+            },
+            {
+                id: 'flow_btd_error_check', name: 'Out-of-Range Error Verification (RE004)', group: 'Tohnichi BTD',
+                steps: [
+                    { type: 'tx', label: 'Send Invalid/Out-of-Range Limits', payload: 'AT037,999.9,000.0\\r\\n' },
+                    { type: 'rx_expect', label: 'Expect Wrench Error', payload: 'RE004,ERROR' }
+                ]
+            }
+        ];
+        renderProtoCommands();
+        renderProtoFlows();
+        syncCommandsAndFlowsToForm();
+    }
+
+    function addProtoCommand() {
+        protoCommands.push({
+            id: 'cmd_' + Date.now(),
+            name: 'New Command',
+            txTemplate: '',
+            expectedOk: 'OK',
+            expectedError: 'ERROR',
+            cockpitAction: 'None',
+            description: ''
+        });
+        renderProtoCommands();
+        syncCommandsAndFlowsToForm();
+    }
+
+    function removeProtoCommand(idx) {
+        protoCommands.splice(idx, 1);
+        renderProtoCommands();
+        syncCommandsAndFlowsToForm();
+    }
+
+    function renderProtoCommands() {
+        const container = document.getElementById('protoCommandsList');
+        if (!container) return;
+        if (!protoCommands.length) {
+            container.innerHTML = '<div class="text-center text-muted py-4 border rounded bg-light small">No TX/RX commands configured. Click <b>Add Command</b> or <b>Load Tohnichi BTD Preset</b>.</div>';
+            return;
+        }
+        container.innerHTML = protoCommands.map((c, idx) => `
+            <div class="border rounded p-3 bg-light-subtle">
+                <div class="row g-2 align-items-end">
+                    <div class="col-md-3">
+                        <label class="form-label small fw-bold mb-1">Command Name</label>
+                        <input type="text" class="form-control form-control-sm" value="${escapeHtml(c.name)}" oninput="protoCommands[${idx}].name=this.value; syncCommandsAndFlowsToForm()" />
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small fw-bold mb-1">TX Frame Template</label>
+                        <input type="text" class="form-control form-control-sm font-monospace" value="${escapeHtml(c.txTemplate)}" placeholder="AT037,{HIGH},{LOW}\\r\\n" oninput="protoCommands[${idx}].txTemplate=this.value; syncCommandsAndFlowsToForm()" />
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label small fw-bold mb-1 text-success">Expected OK RX</label>
+                        <input type="text" class="form-control form-control-sm font-monospace" value="${escapeHtml(c.expectedOk)}" placeholder="RE003,OK" oninput="protoCommands[${idx}].expectedOk=this.value; syncCommandsAndFlowsToForm()" />
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label small fw-bold mb-1 text-danger">Expected Error RX</label>
+                        <input type="text" class="form-control form-control-sm font-monospace" value="${escapeHtml(c.expectedError)}" placeholder="RE004,ERROR|E10" oninput="protoCommands[${idx}].expectedError=this.value; syncCommandsAndFlowsToForm()" />
+                    </div>
+                    <div class="col-md-2 d-flex gap-1">
+                        <div class="flex-grow-1">
+                            <label class="form-label small fw-bold mb-1">Cockpit Action</label>
+                            <select class="form-select form-select-sm" onchange="protoCommands[${idx}].cockpitAction=this.value; syncCommandsAndFlowsToForm()">
+                                <option value="None" ${c.cockpitAction === 'None' ? 'selected' : ''}>None</option>
+                                <option value="SyncTargetLimits" ${c.cockpitAction === 'SyncTargetLimits' ? 'selected' : ''}>Sync Limits</option>
+                                <option value="AdjustUnitScale" ${c.cockpitAction === 'AdjustUnitScale' ? 'selected' : ''}>Adjust Unit</option>
+                                <option value="ResetCounter" ${c.cockpitAction === 'ResetCounter' ? 'selected' : ''}>Reset Seq</option>
+                            </select>
+                        </div>
+                        <button type="button" class="btn btn-outline-danger btn-sm align-self-end" onclick="removeProtoCommand(${idx})" title="Remove Command"><i class="bi bi-x-lg"></i></button>
+                    </div>
+                </div>
+            </div>
+        `).join('');
+    }
+
+    function addProtoFlow() {
+        protoFlows.push({
+            id: 'flow_' + Date.now(),
+            name: 'New Execution Flow',
+            group: 'Custom',
+            steps: [{ type: 'tx', label: 'Send Frame', payload: '' }]
+        });
+        renderProtoFlows();
+        syncCommandsAndFlowsToForm();
+    }
+
+    function duplicateProtoFlow(idx) {
+        const clone = JSON.parse(JSON.stringify(protoFlows[idx]));
+        clone.id = 'flow_' + Date.now();
+        clone.name = clone.name + ' (Copy)';
+        protoFlows.splice(idx + 1, 0, clone);
+        renderProtoFlows();
+        syncCommandsAndFlowsToForm();
+    }
+
+    function deleteProtoFlow(idx) {
+        protoFlows.splice(idx, 1);
+        renderProtoFlows();
+        syncCommandsAndFlowsToForm();
+    }
+
+    function addFlowStep(flowIdx) {
+        protoFlows[flowIdx].steps.push({ type: 'tx', label: 'Step', payload: '' });
+        renderProtoFlows();
+        syncCommandsAndFlowsToForm();
+    }
+
+    function moveFlowStep(flowIdx, stepIdx, dir) {
+        const steps = protoFlows[flowIdx].steps;
+        const target = stepIdx + dir;
+        if (target < 0 || target >= steps.length) return;
+        [steps[stepIdx], steps[target]] = [steps[target], steps[stepIdx]];
+        renderProtoFlows();
+        syncCommandsAndFlowsToForm();
+    }
+
+    function removeFlowStep(flowIdx, stepIdx) {
+        protoFlows[flowIdx].steps.splice(stepIdx, 1);
+        renderProtoFlows();
+        syncCommandsAndFlowsToForm();
+    }
+
+    function renderProtoFlows() {
+        const container = document.getElementById('protoFlowsList');
+        if (!container) return;
+        const q = (document.getElementById('flowSearchInput')?.value || '').trim().toLowerCase();
+        const filtered = protoFlows.map((f, i) => ({ f, i })).filter(({ f }) => !q || f.name.toLowerCase().includes(q) || (f.group || '').toLowerCase().includes(q));
+        if (!filtered.length) {
+            container.innerHTML = '<div class="text-center text-muted py-4 border rounded bg-light small">No execution flows defined. Click <b>+ Flow</b> or load the Tohnichi BTD preset in Tab 2.</div>';
+            return;
+        }
+        container.innerHTML = filtered.map(({ f, i }) => `
+            <div class="card border shadow-sm">
+                <div class="card-header bg-white py-2 d-flex flex-wrap align-items-center justify-content-between gap-2">
+                    <div class="d-flex align-items-center gap-2 flex-grow-1">
+                        <input type="text" class="form-control form-control-sm fw-bold" style="max-width: 240px;" value="${escapeHtml(f.name)}" oninput="protoFlows[${i}].name=this.value; syncCommandsAndFlowsToForm()" />
+                        <button type="button" class="btn btn-success btn-sm fw-semibold px-2 py-1" onclick="runProtoFlow(${i})">
+                            <i class="bi bi-play-fill me-1"></i>Run
+                        </button>
+                    </div>
+                    <div class="d-flex align-items-center gap-1">
+                        <input type="text" class="form-control form-control-sm text-muted" style="width: 110px;" placeholder="group" value="${escapeHtml(f.group || '')}" oninput="protoFlows[${i}].group=this.value; syncCommandsAndFlowsToForm()" />
+                        <button type="button" class="btn btn-outline-secondary btn-sm py-1 px-2" onclick="duplicateProtoFlow(${i})">Duplicate</button>
+                        <button type="button" class="btn btn-outline-danger btn-sm py-1 px-2" onclick="deleteProtoFlow(${i})">Delete</button>
+                    </div>
+                </div>
+                <div class="card-body p-2 d-flex flex-column gap-1 bg-light-subtle">
+                    ${(f.steps || []).map((st, si) => `
+                        <div class="d-flex align-items-center gap-1 bg-white border rounded px-2 py-1">
+                            <span class="badge bg-light text-muted border" style="min-width: 24px;">${si + 1}</span>
+                            <select class="form-select form-select-sm" style="width: 145px;" onchange="protoFlows[${i}].steps[${si}].type=this.value; renderProtoFlows(); syncCommandsAndFlowsToForm()">
+                                <option value="tx" ${st.type === 'tx' ? 'selected' : ''}>Send TX Frame</option>
+                                <option value="rx_expect" ${st.type === 'rx_expect' ? 'selected' : ''}>Expect RX Ack</option>
+                                <option value="rx_parse" ${st.type === 'rx_parse' ? 'selected' : ''}>Parse Telemetry</option>
+                                <option value="delay" ${st.type === 'delay' ? 'selected' : ''}>Wait / Delay</option>
+                            </select>
+                            <input type="text" class="form-control form-control-sm" style="max-width: 165px;" placeholder="Step label" value="${escapeHtml(st.label || '')}" oninput="protoFlows[${i}].steps[${si}].label=this.value; syncCommandsAndFlowsToForm()" />
+                            ${st.type === 'delay'
+                                ? `<input type="number" class="form-control form-control-sm font-monospace" placeholder="ms" value="${st.delayMs ?? 200}" oninput="protoFlows[${i}].steps[${si}].delayMs=parseInt(this.value,10)||0; syncCommandsAndFlowsToForm()" />`
+                                : `<input type="text" class="form-control form-control-sm font-monospace" placeholder="Frame / payload..." value="${escapeHtml(st.payload || '')}" oninput="protoFlows[${i}].steps[${si}].payload=this.value; syncCommandsAndFlowsToForm()" />`
+                            }
+                            <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-1" onclick="moveFlowStep(${i}, ${si}, -1)" title="Move up">↑</button>
+                            <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-1" onclick="moveFlowStep(${i}, ${si}, 1)" title="Move down">↓</button>
+                            <button type="button" class="btn btn-outline-danger btn-sm py-0 px-1" onclick="removeFlowStep(${i}, ${si})" title="Remove">×</button>
+                        </div>
+                    `).join('')}
+                    <div class="mt-1">
+                        <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2" onclick="addFlowStep(${i})">+ Add step</button>
+                    </div>
+                </div>
+            </div>
+        `).join('');
+    }
+
+    function appendFlowLog(line) {
+        const el = document.getElementById('flowTerminalLog');
+        if (!el) return;
+        const ts = new Date().toTimeString().slice(0, 8);
+        el.textContent += `\n[${ts}] ${line}`;
+        el.scrollTop = el.scrollHeight;
+    }
+
+    function clearFlowTerminal() {
+        const el = document.getElementById('flowTerminalLog');
+        if (el) el.textContent = 'Terminal cleared.';
+    }
+
+    function copyFlowTerminal() {
+        const el = document.getElementById('flowTerminalLog');
+        if (el) navigator.clipboard?.writeText(el.textContent);
+    }
+
+    async function runProtoFlow(flowIdx) {
+        const flow = protoFlows[flowIdx];
+        if (!flow) return;
+        const mode = document.getElementById('flowRunModeSelect')?.value || 'sim';
+        appendFlowLog(`=== RUN FLOW: ${flow.name} (${mode === 'ble' ? 'LIVE BLE' : 'SIMULATED'}) ===`);
+
+        for (let i = 0; i < (flow.steps || []).length; i++) {
+            const st = flow.steps[i];
+            const n = i + 1;
+            if (st.type === 'delay') {
+                const ms = st.delayMs ?? 200;
+                appendFlowLog(`  [${n}] WAIT ${ms} ms (${st.label || 'delay'})`);
+                await new Promise(r => setTimeout(r, Math.min(ms, 2000)));
+            } else if (st.type === 'tx') {
+                const rawTx = (st.payload || '').replace(/\\r/g, '\r').replace(/\\n/g, '\n');
+                if (mode === 'ble') {
+                    if (!window.tohnichiBle || !window.tohnichiBle.isConnected) {
+                        appendFlowLog(`  [${n}] [ERR] Live BLE wrench not connected! Switch to Simulated or connect wrench first.`);
+                        return;
+                    }
+                    try {
+                        await window.tohnichiBle.sendProtocolCommand(rawTx);
+                        appendFlowLog(`  [${n}] [TX -> BLE] ${st.payload}`);
+                    } catch (e) {
+                        appendFlowLog(`  [${n}] [ERR] TX failed: ${e.message}`);
+                        return;
+                    }
+                } else {
+                    appendFlowLog(`  [${n}] [TX SIM] ${st.payload}`);
+                }
+            } else if (st.type === 'rx_expect') {
+                const exp = (st.payload || '').trim();
+                if (mode === 'sim') {
+                    const matchedCmd = (protoCommands || []).find(c =>
+                        (c.expectedOk && c.expectedOk.split('|').some(t => exp.startsWith(t))) ||
+                        (c.expectedError && c.expectedError.split('|').some(t => exp.startsWith(t)))
+                    );
+                    const isErr = matchedCmd && matchedCmd.expectedError && matchedCmd.expectedError.split('|').some(t => exp.startsWith(t));
+                    appendFlowLog(`  [${n}] [RX SIM] ${exp} -> ${isErr ? 'MATCHED ERROR RULE (' + matchedCmd.name + ')' : 'MATCHED OK ACK'}`);
+                } else {
+                    appendFlowLog(`  [${n}] [RX WAIT] Expecting "${exp}" from BLE tool...`);
+                }
+            } else if (st.type === 'rx_parse') {
+                document.getElementById('testRawFrameInput').value = st.payload || '';
+                testBleFrameMapping();
+                const parsedOut = document.getElementById('testFrameOutput')?.textContent || '';
+                appendFlowLog(`  [${n}] [PARSE] Input: ${st.payload}`);
+                appendFlowLog(`       -> Cockpit Reading: ${parsedOut.replace(/\s+/g, ' ')}`);
+            }
+        }
+        appendFlowLog(`=== FLOW COMPLETE ===`);
     }
 </script>
 }

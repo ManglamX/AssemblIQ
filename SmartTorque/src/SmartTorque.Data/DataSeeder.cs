@@ -497,15 +497,78 @@ public static class DataSeeder
 
     private static async Task SeedBleProtocolsAsync(AppDbContext db, ILogger logger)
     {
-        if (await db.BleProtocols.AnyAsync()) return;
+        const string tohnichiCommandsJson = """
+        [
+          {
+            "id": "cmd_at037",
+            "name": "Set Torque Limits (AT037)",
+            "txTemplate": "AT037,{HIGH},{LOW}\r\n",
+            "expectedOk": "RE003,OK",
+            "expectedError": "RE004,ERROR|E10",
+            "cockpitAction": "SyncTargetLimits",
+            "description": "Registers upper and lower torque limits on CEM3-G-BT (BTD mode)."
+          },
+          {
+            "id": "cmd_at008",
+            "name": "Set Torque Unit (AT008)",
+            "txTemplate": "AT008,{UNIT_CODE}\r\n",
+            "expectedOk": "RE003,OK",
+            "expectedError": "RE004,ERROR|E10",
+            "cockpitAction": "AdjustUnitScale",
+            "description": "Sets wrench unit (06=N·m, 02=kgf·cm, 03=kgf·m, 08=lbf·in, 09=lbf·ft)."
+          }
+        ]
+        """;
 
-        var tohnichi = await db.BleProtocols.FirstOrDefaultAsync(p => p.Name == "Tohnichi CEM3-G-BT (DF-3)");
+        const string tohnichiFlowsJson = """
+        [
+          {
+            "id": "flow_btd_limit_sync",
+            "name": "BTD Limit Sync & Handshake (AT037)",
+            "group": "Tohnichi BTD",
+            "steps": [
+              { "type": "tx", "label": "Send Upper & Lower Limits", "payload": "AT037,027.0,023.0\\r\\n" },
+              { "type": "rx_expect", "label": "Expect Wrench ACK", "payload": "RE003,OK" },
+              { "type": "delay", "label": "Manual 200ms Inter-Command Wait", "delayMs": 200 }
+            ]
+          },
+          {
+            "id": "flow_btd_unit_nm",
+            "name": "Set Measurement Unit to N·m (AT008)",
+            "group": "Tohnichi BTD",
+            "steps": [
+              { "type": "tx", "label": "Send Unit Code 06 (N·m)", "payload": "AT008,06\\r\\n" },
+              { "type": "rx_expect", "label": "Expect Wrench ACK", "payload": "RE003,OK" },
+              { "type": "delay", "label": "Manual 200ms Inter-Command Wait", "delayMs": 200 }
+            ]
+          },
+          {
+            "id": "flow_df1_capture",
+            "name": "DF-1 Tightening Telemetry & Cockpit Parse",
+            "group": "Tohnichi DF-1",
+            "steps": [
+              { "type": "rx_parse", "label": "Receive DF-1 Tightening Frame", "payload": "RE,001,+025.0,nm,OO,704620P,26/11/16,22:00:00" }
+            ]
+          },
+          {
+            "id": "flow_btd_error_check",
+            "name": "Out-of-Range Error Verification (RE004)",
+            "group": "Tohnichi BTD",
+            "steps": [
+              { "type": "tx", "label": "Send Invalid/Out-of-Range Limits", "payload": "AT037,999.9,000.0\\r\\n" },
+              { "type": "rx_expect", "label": "Expect Wrench Error", "payload": "RE004,ERROR" }
+            ]
+          }
+        ]
+        """;
+
+        var tohnichi = await db.BleProtocols.FirstOrDefaultAsync(p => p.Name == "Tohnichi CEM3-G-BT (BTD / DF-1)" || p.Name == "Tohnichi CEM3-G-BT (DF-3)");
         if (tohnichi == null)
         {
             tohnichi = new BleProtocol
             {
-                Name = "Tohnichi CEM3-G-BT (DF-3)",
-                Description = "Standard Tohnichi DF-3 ASCII telemetry protocol (RE,seq,torque,unit,angle,deg,judgment,serial) with AT037 limit sync.",
+                Name = "Tohnichi CEM3-G-BT (BTD / DF-1)",
+                Description = "Tohnichi CEM3-G-BT in BTD (Duplex) + DF-1 ASCII telemetry protocol (RE,seq,torque,unit,judgment,serial) with AT037 limit sync.",
                 SupportedInstrumentType = InstrumentType.Torque,
                 ServiceUuid = "55df0001-a9b0-11e3-a5e2-000190f08f1e",
                 TxCharUuid = "55df0002-a9b0-11e3-a5e2-000190f08f1e",
@@ -519,12 +582,14 @@ public static class DataSeeder
                 ValueMultiplier = 1.0,
                 CounterField = "1",
                 UnitField = "3",
-                AngleField = "4",
-                JudgmentField = "6",
-                ToolSerialField = "7",
+                AngleField = null,
+                JudgmentField = "4",
+                ToolSerialField = "5",
                 PassValue = "OO",
                 DoubleTighteningValue = "D",
                 SyncLimitsCommandTemplate = "AT037,{HIGH},{LOW}\r\n",
+                CommandDefinitionsJson = tohnichiCommandsJson,
+                ExecutionFlowsJson = tohnichiFlowsJson,
                 IsBuiltIn = true,
                 IsActive = true,
                 CreatedAt = DateTime.UtcNow
@@ -533,6 +598,95 @@ public static class DataSeeder
             await db.SaveChangesAsync();
             logger.LogInformation("Seeded built-in BLE protocol: {Name}", tohnichi.Name);
         }
+        else if (tohnichi.Name == "Tohnichi CEM3-G-BT (DF-3)" || string.IsNullOrEmpty(tohnichi.CommandDefinitionsJson) || string.IsNullOrEmpty(tohnichi.ExecutionFlowsJson))
+        {
+            tohnichi.Name = "Tohnichi CEM3-G-BT (BTD / DF-1)";
+            tohnichi.Description = "Tohnichi CEM3-G-BT in BTD (Duplex) + DF-1 ASCII telemetry protocol (RE,seq,torque,unit,judgment,serial) with AT037 limit sync.";
+            tohnichi.AngleField = null;
+            tohnichi.JudgmentField = "4";
+            tohnichi.ToolSerialField = "5";
+            tohnichi.CommandDefinitionsJson ??= tohnichiCommandsJson;
+            tohnichi.ExecutionFlowsJson ??= tohnichiFlowsJson;
+            await db.SaveChangesAsync();
+            logger.LogInformation("Updated built-in BLE protocol to: {Name}", tohnichi.Name);
+        }
+
+        const string universalCommandsJson = """
+        [
+          {
+            "id": "cmd_uni_limits",
+            "name": "Sync Target Limits",
+            "txTemplate": "LIMITS,{HIGH},{LOW}\r\n",
+            "expectedOk": "OK",
+            "expectedError": "ERR|ERROR",
+            "cockpitAction": "SyncTargetLimits",
+            "description": "Generic NUS limit sync command."
+          }
+        ]
+        """;
+        const string universalFlowsJson = """
+        [
+          {
+            "id": "flow_uni_capture",
+            "name": "Universal Delimited Capture",
+            "group": "Universal NUS",
+            "steps": [
+              { "type": "rx_parse", "label": "Parse Delimited Reading", "payload": "25.40,nm,TOOL-01,1" }
+            ]
+          }
+        ]
+        """;
+        const string mitutoyoFlowsJson = """
+        [
+          {
+            "id": "flow_dt1_capture",
+            "name": "Mitutoyo DT1 Fixed-Position Capture",
+            "group": "Mitutoyo U-WAVE",
+            "steps": [
+              { "type": "rx_parse", "label": "Parse DT1 Caliper Frame", "payload": "DT10102+00000025.40M" }
+            ]
+          }
+        ]
+        """;
+        const string genericVernierFlowsJson = """
+        [
+          {
+            "id": "flow_vernier_regex",
+            "name": "Generic Vernier Regex Capture",
+            "group": "Vernier BLE",
+            "steps": [
+              { "type": "rx_parse", "label": "Parse ASCII mm Reading", "payload": "+25.42 mm" }
+            ]
+          }
+        ]
+        """;
+
+        // Backfill Commands & Flows for existing built-in protocols if missing
+        var existingBuiltIns = await db.BleProtocols.Where(p => p.IsBuiltIn && (p.CommandDefinitionsJson == null || p.ExecutionFlowsJson == null)).ToListAsync();
+        if (existingBuiltIns.Count > 0)
+        {
+            foreach (var bp in existingBuiltIns)
+            {
+                if (bp.Name.Contains("Universal"))
+                {
+                    bp.CommandDefinitionsJson ??= universalCommandsJson;
+                    bp.ExecutionFlowsJson ??= universalFlowsJson;
+                }
+                else if (bp.Name.Contains("Mitutoyo"))
+                {
+                    bp.CommandDefinitionsJson ??= "[]";
+                    bp.ExecutionFlowsJson ??= mitutoyoFlowsJson;
+                }
+                else if (bp.Name.Contains("Vernier"))
+                {
+                    bp.CommandDefinitionsJson ??= "[]";
+                    bp.ExecutionFlowsJson ??= genericVernierFlowsJson;
+                }
+            }
+            await db.SaveChangesAsync();
+        }
+
+        if (await db.BleProtocols.AnyAsync()) return;
 
         if (!await db.BleProtocols.AnyAsync(p => p.Name == "Universal BLE Delimited (Torque & Vernier)"))
         {

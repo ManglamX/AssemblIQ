@@ -448,7 +448,7 @@
                                             @if (user.IsLineSupervisor)
                                             {
                                                 <span class="badge bg-warning text-dark border border-warning-subtle" title="Designated Line Supervisor">
-                                                    <i class="bi bi-star-fill me-1 text-dark"></i>Line Lead
+                                                    Line Lead
                                                 </span>
                                             }
                                         }
@@ -504,7 +504,7 @@
                                                     <input type="hidden" name="userId" value="@user.Id" />
                                                     <button type="submit" class="btn btn-sm @(user.IsLineSupervisor ? "btn-warning text-dark fw-semibold" : "btn-outline-secondary") py-1 px-2"
                                                             title="@(user.IsLineSupervisor ? "Revoke Line Supervisor Designation" : "Designate as Line Supervisor for Job Allocation")">
-                                                        <i class="bi @(user.IsLineSupervisor ? "bi-star-fill" : "bi-star") me-1"></i>@(user.IsLineSupervisor ? "Lead Assigned" : "Make Lead")
+                                                        @(user.IsLineSupervisor ? "Lead Assigned" : "Make Lead")
                                                     </button>
                                                 </form>
                                             }

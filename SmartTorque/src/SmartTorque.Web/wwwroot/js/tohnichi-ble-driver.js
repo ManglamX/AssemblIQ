@@ -36,6 +36,7 @@ class TohnichiBleDriver {
 
         // Callback hooks
         this.onReadingReceived = null;
+        this.onCommandResponse = null;
         this.onStatusChange = null;
         this.onConnected = null;
     }
@@ -329,6 +330,23 @@ class TohnichiBleDriver {
     }
 
     /**
+     * Send any configured TX command template to the connected BLE tool
+     */
+    async sendProtocolCommand(template, vars = {}) {
+        if (!this.isConnected || !this.rxChar) {
+            throw new Error("BLE tool is not connected or has no RX Write characteristic.");
+        }
+        let cmd = String(template || '').replace(/\\r/g, '\r').replace(/\\n/g, '\n');
+        for (const [k, v] of Object.entries(vars)) {
+            cmd = cmd.replaceAll(`{${k}}`, String(v));
+        }
+        const encoder = new TextEncoder();
+        await this.rxChar.writeValueWithResponse(encoder.encode(cmd));
+        console.log(`[BLE Driver] TX Command sent: ${cmd.trim()}`);
+        return cmd;
+    }
+
+    /**
      * Send target torque limits to the wrench using Tohnichi AT037 command
      * Format: AT037,HIGH,LOW\r\n (5 chars with decimal point)
      */
@@ -488,6 +506,32 @@ class TohnichiBleDriver {
 
         if (protocol) {
             const p = protocol;
+            // Check configured TX->RX command response rules (ACK / ERROR)
+            if (p.commandDefinitionsJson) {
+                try {
+                    const cmds = typeof p.commandDefinitionsJson === 'string'
+                        ? JSON.parse(p.commandDefinitionsJson)
+                        : p.commandDefinitionsJson;
+                    if (Array.isArray(cmds)) {
+                        for (const cmd of cmds) {
+                            const okTokens = (cmd.expectedOk || '').split('|').map(s => s.trim()).filter(Boolean);
+                            const errTokens = (cmd.expectedError || '').split('|').map(s => s.trim()).filter(Boolean);
+                            if (okTokens.some(t => trimmed.startsWith(t) || trimmed === t)) {
+                                if (typeof this.onCommandResponse === 'function') {
+                                    this.onCommandResponse({ raw: trimmed, status: 'OK', command: cmd });
+                                }
+                                return;
+                            }
+                            if (errTokens.some(t => trimmed.startsWith(t) || trimmed === t)) {
+                                if (typeof this.onCommandResponse === 'function') {
+                                    this.onCommandResponse({ raw: trimmed, status: 'ERROR', command: cmd });
+                                }
+                                return;
+                            }
+                        }
+                    }
+                } catch (e) { }
+            }
             if (p.ignorePrefix && trimmed.startsWith(p.ignorePrefix)) return;
             if (p.frameStartFilter && !trimmed.startsWith(p.frameStartFilter)) return;
 

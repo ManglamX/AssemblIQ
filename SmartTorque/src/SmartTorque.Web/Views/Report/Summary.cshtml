@@ -95,6 +95,32 @@
             <div class="text-muted small">Pending closure</div>
         </div>
     </div>
+    <div class="col-sm-6 col-md-4">
+        <div class="card p-3 border-0 shadow-sm border-start border-danger border-4">
+            <div class="text-muted small fw-semibold text-uppercase">Rework / Retry Rate</div>
+            <div class="fs-4 fw-bold text-danger mt-1">@Model.Summary.ReworkRate%</div>
+            <div class="text-muted small">@Model.Summary.TotalReworks total session reworks</div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-md-4">
+        <div class="card p-3 border-0 shadow-sm border-start border-info border-4">
+            <div class="text-muted small fw-semibold text-uppercase">DPU (Retries / Unit)</div>
+            <div class="fs-4 fw-bold text-info-emphasis mt-1">@Model.Summary.DefectsPerUnit</div>
+            <div class="text-muted small">Avg failed/retried attempts per completed unit</div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-md-4">
+        @{
+            var avgCpk = Model.Summary.AvgCpk;
+            var cpkColor = !avgCpk.HasValue ? "text-secondary" : avgCpk >= 1.33m ? "text-success" : avgCpk >= 1.00m ? "text-warning" : "text-danger";
+            var cpkLabel = !avgCpk.HasValue ? "Insufficient samples" : avgCpk >= 1.33m ? "Capable (≥ 1.33)" : avgCpk >= 1.00m ? "Marginal (1.00–1.32)" : "Drifting (< 1.00)";
+        }
+        <div class="card p-3 border-0 shadow-sm border-start border-secondary border-4">
+            <div class="text-muted small fw-semibold text-uppercase">Avg Process Capability (Cpk)</div>
+            <div class="fs-4 fw-bold @cpkColor mt-1">@(avgCpk.HasValue ? avgCpk.Value.ToString("0.00") : "—")</div>
+            <div class="text-muted small">@cpkLabel</div>
+        </div>
+    </div>
 </div>
 
 <!-- Breakdown by Template -->
@@ -113,6 +139,7 @@
                     <th class="text-center">Passed</th>
                     <th class="text-center">Failed</th>
                     <th class="text-end">Pass Rate</th>
+                    <th class="text-end">Rework Rate</th>
                     <th class="text-end">First-Pass Yield</th>
                 </tr>
             </thead>
@@ -120,7 +147,7 @@
                 @if (Model.Summary.TemplateSummaries.Count == 0)
                 {
                     <tr>
-                        <td colspan="7" class="text-center py-4 text-muted">No template session data found for this period.</td>
+                        <td colspan="8" class="text-center py-4 text-muted">No template session data found for this period.</td>
                     </tr>
                 }
                 else
@@ -138,6 +165,11 @@
                             <td class="text-center text-danger fw-bold">@t.FailedSessions</td>
                             <td class="text-end fw-semibold">@t.PassRate%</td>
                             <td class="text-end">
+                                <span class="badge @(t.ReworkRate == 0 ? "bg-light text-muted border" : t.ReworkRate > 25 ? "bg-danger-subtle text-danger" : "bg-warning-subtle text-warning-emphasis") px-2 py-1">
+                                    @t.ReworkRate% (@t.TotalReworks)
+                                </span>
+                            </td>
+                            <td class="text-end">
                                 <span class="badge @(t.FirstPassYield >= 90 ? "bg-success-subtle text-success" : t.FirstPassYield >= 75 ? "bg-warning-subtle text-warning" : "bg-danger-subtle text-danger") px-2 py-1">
                                     @t.FirstPassYield%
                                 </span>
@@ -153,21 +185,21 @@
 <!-- Step & Bolt Failure Breakdown -->
 <div class="card shadow-sm border-0">
     <div class="card-header bg-white py-3 border-bottom d-flex justify-content-between align-items-center">
-        <span class="fw-bold"><i class="bi bi-exclamation-triangle text-danger me-1"></i> Problematic Steps & Fastener Failure Analysis</span>
-        <span class="text-muted small">Ranked by failure percentage</span>
+        <span class="fw-bold"><i class="bi bi-exclamation-triangle text-danger me-1"></i> Problematic Steps, Rework &amp; Process Capability (SPC)</span>
+        <span class="text-muted small">Ranked by rework + failure rate &amp; lowest Cpk</span>
     </div>
     <div class="table-responsive">
         <table class="table table-hover align-middle mb-0">
             <thead class="table-light">
                 <tr>
-                    <th>Step Sequence</th>
-                    <th>Step Label</th>
+                    <th>Step</th>
                     <th>Template</th>
                     <th>Instrument</th>
-                    <th class="text-center">Total Attempts</th>
-                    <th class="text-center">Passed</th>
-                    <th class="text-center">Failed</th>
-                    <th class="text-end">Failure Rate</th>
+                    <th class="text-center">Attempts</th>
+                    <th class="text-center">Failed / Retries</th>
+                    <th class="text-center">Target vs Mean</th>
+                    <th class="text-center">Cpk</th>
+                    <th class="text-end">Fail + Retry Rate</th>
                 </tr>
             </thead>
             <tbody id="step-failure-tbody">
@@ -184,9 +216,12 @@
                     {
                         var pageAttr = (rowIdx / 10) + 1;
                         rowIdx++;
+                        var combinedRate = Math.Round(step.FailureRate + step.RetryRate, 2);
                         <tr class="step-failure-row @(pageAttr > 1 ? "d-none" : "")" data-page="@pageAttr">
-                            <td class="fw-bold text-secondary">#@step.StepSequence</td>
-                            <td class="fw-semibold">@step.StepLabel</td>
+                            <td>
+                                <span class="fw-bold text-secondary me-1">#@step.StepSequence</span>
+                                <span class="fw-semibold">@step.StepLabel</span>
+                            </td>
                             <td>@step.TemplateName</td>
                             <td>
                                 @if (step.Instrument == InstrumentType.Torque)
@@ -199,11 +234,29 @@
                                 }
                             </td>
                             <td class="text-center">@step.TotalAttempts</td>
-                            <td class="text-center text-success">@step.PassedAttempts</td>
-                            <td class="text-center text-danger fw-bold">@step.FailedAttempts</td>
+                            <td class="text-center">
+                                <span class="text-danger fw-bold">@step.FailedAttempts</span>
+                                <span class="text-muted">/</span>
+                                <span class="text-warning-emphasis fw-bold">@step.RetryCount</span>
+                            </td>
+                            <td class="text-center font-monospace small">
+                                <span class="text-muted">@step.TargetValue</span> → <span class="fw-bold text-dark">@step.MeanValue</span>
+                            </td>
+                            <td class="text-center">
+                                @if (step.Cpk.HasValue)
+                                {
+                                    <span class="badge @(step.Cpk >= 1.33m ? "bg-success-subtle text-success" : step.Cpk >= 1.00m ? "bg-warning-subtle text-warning-emphasis" : "bg-danger text-white") px-2 py-1">
+                                        @step.Cpk.Value.ToString("0.00")
+                                    </span>
+                                }
+                                else
+                                {
+                                    <span class="text-muted small">—</span>
+                                }
+                            </td>
                             <td class="text-end">
-                                <span class="badge @(step.FailureRate == 0 ? "bg-light text-muted border" : step.FailureRate > 20 ? "bg-danger text-white" : "bg-warning-subtle text-warning") px-2 py-1">
-                                    @step.FailureRate%
+                                <span class="badge @(combinedRate == 0 ? "bg-light text-muted border" : combinedRate > 20 ? "bg-danger text-white" : "bg-warning-subtle text-warning-emphasis") px-2 py-1">
+                                    @combinedRate%
                                 </span>
                             </td>
                         </tr>

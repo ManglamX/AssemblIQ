@@ -77,6 +77,12 @@ public class BleProtocol
     /// <summary>Optional write command template sent to RxCharUuid on step load (e.g. "AT037,{HIGH},{LOW}\r\n").</summary>
     public string? SyncLimitsCommandTemplate { get; set; }
 
+    /// <summary>JSON array of outgoing TX command frames and expected RX response rules (e.g. AT037 -> RE003,OK / RE004,ERROR).</summary>
+    public string? CommandDefinitionsJson { get; set; }
+
+    /// <summary>JSON array of testable execution flows (sequences of TX, RX, Delay, and Cockpit Parse steps).</summary>
+    public string? ExecutionFlowsJson { get; set; }
+
     public bool IsBuiltIn { get; set; } = false;
 
     public bool IsActive { get; set; } = true;

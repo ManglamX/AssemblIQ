@@ -531,6 +531,9 @@ namespace SmartTorque.Data.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
 
+                    b.Property<string>("CommandDefinitionsJson")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("CounterField")
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
@@ -556,6 +559,9 @@ namespace SmartTorque.Data.Migrations
                     b.Property<string>("DoubleTighteningValue")
                         .HasMaxLength(50)
                         .HasColumnType("nvarchar(50)");
+
+                    b.Property<string>("ExecutionFlowsJson")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("FrameFormat")
                         .IsRequired()

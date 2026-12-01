@@ -597,7 +597,9 @@ public class DeviceController : Controller
         string? JudgmentField,
         string? PassValue,
         string? DoubleTighteningValue,
-        string? SyncLimitsCommandTemplate)
+        string? SyncLimitsCommandTemplate,
+        string? CommandDefinitionsJson,
+        string? ExecutionFlowsJson)
     {
         if (string.IsNullOrWhiteSpace(Name) || string.IsNullOrWhiteSpace(ServiceUuid) || string.IsNullOrWhiteSpace(TxCharUuid) || string.IsNullOrWhiteSpace(ValueField))
         {
@@ -670,6 +672,8 @@ public class DeviceController : Controller
         entity.PassValue = string.IsNullOrWhiteSpace(PassValue) ? null : PassValue.Trim();
         entity.DoubleTighteningValue = string.IsNullOrWhiteSpace(DoubleTighteningValue) ? null : DoubleTighteningValue.Trim();
         entity.SyncLimitsCommandTemplate = string.IsNullOrWhiteSpace(SyncLimitsCommandTemplate) ? null : SyncLimitsCommandTemplate;
+        entity.CommandDefinitionsJson = string.IsNullOrWhiteSpace(CommandDefinitionsJson) ? null : CommandDefinitionsJson;
+        entity.ExecutionFlowsJson = string.IsNullOrWhiteSpace(ExecutionFlowsJson) ? null : ExecutionFlowsJson;
         entity.IsActive = true;
 
         await _db.SaveChangesAsync();
@@ -750,6 +754,8 @@ public class DeviceController : Controller
                 p.PassValue,
                 p.DoubleTighteningValue,
                 p.SyncLimitsCommandTemplate,
+                p.CommandDefinitionsJson,
+                p.ExecutionFlowsJson,
                 p.IsBuiltIn
             })
             .ToListAsync();
