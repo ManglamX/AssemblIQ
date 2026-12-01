@@ -131,7 +131,7 @@
                         <span id="station-tool-status-pill">
                             @if (!hasServerTool)
                             {
-                                <span class="text-danger small fw-semibold"><i class="bi bi-exclamation-circle me-1"></i>Connect a hardware tool before starting assembly jobs</span>
+                                <span class="text-danger small fw-semibold"><i class="bi bi-exclamation-circle me-1"></i></span>
                             }
                         </span>
                     </div>
@@ -1454,7 +1454,7 @@ else
                         }
                         if (displayName) displayName.textContent = window.tohnichiBle.device?.name || equipped.name;
                         if (statusPill) {
-                            statusPill.innerHTML = '<span class="badge bg-success-subtle text-success border border-success-subtle"><i class="bi bi-check2-circle me-1"></i>Bluetooth Active &bull; Ready across all jobs</span>';
+                            statusPill.innerHTML = '';
                         }
                         if (btnDisconnect) btnDisconnect.classList.remove('d-none');
                         if (btnEquip) {
@@ -1561,7 +1561,7 @@ else
                     displayName.textContent = 'No Hardware Tool Connected';
                 }
                 if (statusPill) {
-                    statusPill.innerHTML = '<span class="text-danger small fw-semibold"><i class="bi bi-exclamation-circle me-1"></i>Connect a hardware tool before starting assembly jobs</span>';
+                    statusPill.innerHTML = '<span class="text-danger small fw-semibold"><i class="bi bi-exclamation-circle me-1"></i></span>';
                 }
                 if (btnDisconnect) btnDisconnect.classList.add('d-none');
                 if (btnEquipText) btnEquipText.textContent = 'Connect Tool';

@@ -97,7 +97,7 @@ public class StationItemDto
     public string StationCode { get; set; } = string.Empty;
 }
 
-[Authorize(Roles = "Admin")]
+[Authorize(Roles = "Admin,Worker")]
 public class SupervisorController : Controller
 {
     private readonly AppDbContext _db;
