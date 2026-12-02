@@ -1278,6 +1278,10 @@ public class SessionService : ISessionService
             .OrderBy(r => r.ReceivedAt)
             .ToListAsync(ct);
 
+        var unitForStepCheck = await _db.JobUnits.AsNoTracking()
+            .FirstOrDefaultAsync(u => u.JobId == jobId && u.UnitIndex == session.UnitNo, ct);
+        bool isUnitInRework = unitForStepCheck?.Status == UnitAssemblyStatus.Rework;
+
         var passedStepIdsForUnit = await _db.SessionResults
             .Where(r => r.Session.JobId == jobId &&
                         r.Session.UnitNo == session.UnitNo &&
@@ -1286,13 +1290,26 @@ public class SessionService : ISessionService
             .Distinct()
             .ToListAsync(ct);
 
+        if (!isUnitInRework && templateSteps.Count > 0)
+        {
+            var curStepObj = templateSteps.FirstOrDefault(s => s.SequenceNo == session.CurrentStepSequence);
+            if (curStepObj != null && passedStepIdsForUnit.Contains(curStepObj.TemplateStepId))
+            {
+                var nextUnpassed = templateSteps.FirstOrDefault(s => !passedStepIdsForUnit.Contains(s.TemplateStepId));
+                if (nextUnpassed != null)
+                {
+                    session.CurrentStepSequence = nextUnpassed.SequenceNo;
+                    await _db.SaveChangesAsync(ct);
+                }
+            }
+        }
+
         var stepDtos = new List<ExecutionStepDto>();
         foreach (var s in templateSteps)
         {
             var attempts = sessionResults.Where(r => r.StepId == s.TemplateStepId).ToList();
-            // During work in this active session, ONLY this session's attempts determine pass/completed status.
-            // Each step in this session starts like it was not worked before so the current session determines pass or fail.
-            var hasPassed = attempts.Any(r => r.Result == StepResult.Pass);
+            var hasPassed = attempts.Any(r => r.Result == StepResult.Pass) ||
+                            (!isUnitInRework && passedStepIdsForUnit.Contains(s.TemplateStepId));
             var isCurrent = s.SequenceNo == session.CurrentStepSequence;
             var (lower, upper) = _evaluator.ComputeBand(s.Target, s.ToleranceMinus, s.TolerancePlus, s.ToleranceMode);
 

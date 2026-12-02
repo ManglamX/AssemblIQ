@@ -245,7 +245,7 @@ public class DeviceApiController : ControllerBase
     /// Ingests live samples and confirmed measurements from ESP32 gateways.
     /// </summary>
     [HttpPost("reading")]
-    public async Task<IActionResult> PostReading([FromBody] DeviceReadingDto dto, CancellationToken ct)
+    public async Task<IActionResult> PostReading([FromBody] DeviceReadingDto dto, CancellationToken ct, bool isBatchSync = false)
     {
         var (device, errorResult) = await AuthenticateDeviceAsync(dto.TransmitterId, ct);
         if (errorResult != null) return errorResult;
@@ -519,7 +519,7 @@ public class DeviceApiController : ControllerBase
         // 5b. Sliding-Window Debounce (Method 2: 1.5s Transient Window for LIVE streaming only)
         // Catches rapid Wi-Fi packet retries within 1.5 seconds without double-advancing steps.
         // For offline LittleFS batch flushes, every distinct entry was an intentional operator pull and is never dropped.
-        var isLiveStream = !hasValidTimestamp || (DateTime.UtcNow - readingUtc < TimeSpan.FromSeconds(3));
+        var isLiveStream = !isBatchSync && (!hasValidTimestamp || (DateTime.UtcNow - readingUtc < TimeSpan.FromSeconds(3)));
 
         if (isLiveStream)
         {
@@ -740,7 +740,7 @@ public class DeviceApiController : ControllerBase
                 reading.TransmitterId = batch.TransmitterId;
             }
 
-            var actionResult = await PostReading(reading, ct);
+            var actionResult = await PostReading(reading, ct, isBatchSync: true);
             if (actionResult is OkObjectResult ok && ok.Value != null)
             {
                 results.Add(ok.Value);
@@ -755,6 +755,22 @@ public class DeviceApiController : ControllerBase
                     processedCount++;
                 }
             }
+            else if (actionResult is ObjectResult obj && obj.Value != null)
+            {
+                results.Add(obj.Value);
+            }
+        }
+
+        if (processedCount == 0 && duplicateCount == 0 && sortedReadings.Count > 0)
+        {
+            return StatusCode(StatusCodes.Status409Conflict, new
+            {
+                success = false,
+                total = sortedReadings.Count,
+                processed = 0,
+                duplicates = 0,
+                results
+            });
         }
 
         return Ok(new

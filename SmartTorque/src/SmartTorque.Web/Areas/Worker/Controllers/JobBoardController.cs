@@ -716,12 +716,11 @@ public class JobBoardController : Controller
             return (false, dev, "Selected hardware tool was not found or is inactive.");
         }
 
-        bool isAvailable = dev.IsOnline || (dev.IsBluetoothDevice && isBleConnected);
+        // Allow active Wi-Fi/ESP32 nodes even when currently offline (they queue readings in LittleFS flash and sync-batch on reconnect)
+        bool isAvailable = !dev.IsBluetoothDevice || dev.IsOnline || isBleConnected;
         if (!isAvailable)
         {
-            var msg = dev.IsBluetoothDevice
-                ? $"Bluetooth tool '{dev.Name}' ({dev.TransmitterId}) is not paired or online. Please connect via Bluetooth before selecting."
-                : $"Hardware node '{dev.Name}' ({dev.TransmitterId}) is currently offline. Please power on the node and wait for it to come online before selecting.";
+            var msg = $"Bluetooth tool '{dev.Name}' ({dev.TransmitterId}) is not paired or online. Please connect via Bluetooth before selecting.";
             return (false, dev, msg);
         }
 
@@ -973,7 +972,7 @@ public class JobBoardController : Controller
                 && returnUrl.StartsWith("/Worker/", StringComparison.OrdinalIgnoreCase);
             var targetExecuteUrl = isWorkerSafeReturnUrl
                 ? returnUrl!
-                : Url.Action(nameof(Execute), new { id });
+                : Url.Action(nameof(Execute), new { id, unitNo });
 
             if (isAjax)
             {
@@ -985,7 +984,7 @@ public class JobBoardController : Controller
                 return Redirect(returnUrl!);
             }
 
-            return RedirectToAction(nameof(Execute), new { id });
+            return RedirectToAction(nameof(Execute), new { id, unitNo });
         }
 
         catch (DbUpdateConcurrencyException)
@@ -1298,6 +1297,17 @@ public class JobBoardController : Controller
                 return RedirectToAction(nameof(Summary), new { sessionId = state.SessionId });
             }
 
+            // Close any stale open cockpit windows for this worker on other sessions so DeviceApiController routes to this unit
+            var staleWindows = await _db.SessionActivityWindows
+                .Where(w => w.WorkerId == workerId && w.WindowEnd == null && w.SessionId != state.SessionId)
+                .ToListAsync();
+            if (staleWindows.Count > 0)
+            {
+                var closeNow = DateTime.UtcNow;
+                foreach (var sw in staleWindows) sw.WindowEnd = closeNow;
+                await _db.SaveChangesAsync();
+            }
+
             // Ensure an active cockpit window is open while the operator is in Execute
             var hasOpenWindow = await _db.SessionActivityWindows
                 .AnyAsync(w => w.SessionId == state.SessionId && w.WindowEnd == null);
@@ -1307,7 +1317,7 @@ public class JobBoardController : Controller
                 {
                     SessionId = state.SessionId,
                     WorkerId = workerId,
-                    DeviceId = torqueDeviceId > 0 ? torqueDeviceId : (vernierDeviceId > 0 ? vernierDeviceId : null),
+                    DeviceId = activeDevId.Value > 0 ? activeDevId.Value : null,
                     WindowStart = DateTime.UtcNow
                 });
                 await _db.SaveChangesAsync();
