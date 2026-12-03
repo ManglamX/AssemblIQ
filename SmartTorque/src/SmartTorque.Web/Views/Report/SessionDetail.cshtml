@@ -771,11 +771,11 @@
                                         @toolCat
                                     }
                                 </td>
-                                <td style="font-size:0.72rem;">@Model.WorkerName</td>
+                                <td style="font-size:0.72rem;">@(step.StepOperator ?? Model.WorkerName)</td>
                                 <td class="text-center c-mono c-dim" style="font-size:0.68rem;">
                                     @step.CapturedAt.ToIstString("dd.MM.yy HH:mm:ss")
                                 </td>
-                                <td style="font-size:0.70rem;">@(stationLabel == "All Stations" ? "Dept Mode" : $"{(Model.ComponentName ?? "Assembly Line")} / {stationLabel}")</td>
+                                <td style="font-size:0.70rem;">@(step.StepLineAndStation ?? (stationLabel == "All Stations" ? "Dept Mode" : $"{(Model.ComponentName ?? "Assembly Line")} / {stationLabel}"))</td>
                                 <td class="text-center">
                                     @if (isPass)
                                     {

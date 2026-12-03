@@ -453,7 +453,10 @@ public class DeviceApiController : ControllerBase
             });
         }
 
-        var steps = session.ProductComponent.Template.Steps.OrderBy(s => s.SequenceNo).ToList();
+        var steps = session.ProductComponent.Template.Steps
+            .Where(s => session.Job.IsStepAllowed(s.TemplateStepId))
+            .OrderBy(s => s.SequenceNo)
+            .ToList();
         var currentStep = steps.FirstOrDefault(s => s.SequenceNo == session.CurrentStepSequence)
             ?? steps.FirstOrDefault();
 
@@ -467,11 +470,35 @@ public class DeviceApiController : ControllerBase
             });
         }
 
+        // 4. Instrument mismatch check (route to matching step in Mixed templates before rejecting)
+        bool isDevOrUniversal = device!.TransmitterId.StartsWith("SIM-UNIVERSAL", StringComparison.OrdinalIgnoreCase);
+        if (currentStep.Instrument != device.InstrumentType && !isDevOrUniversal)
+        {
+            var isMixedSteps = steps.Any(s => s.Instrument == InstrumentType.Torque)
+                && steps.Any(s => s.Instrument == InstrumentType.Vernier);
+
+            if (isMixedSteps)
+            {
+                var passedInSession = await _db.SessionResults
+                    .Where(r => r.SessionId == session.SessionId && r.Result == StepResult.Pass)
+                    .Select(r => r.StepId)
+                    .Distinct()
+                    .ToListAsync(ct);
+
+                var matchingStep = steps.FirstOrDefault(s =>
+                    s.Instrument == device.InstrumentType &&
+                    !passedInSession.Contains(s.TemplateStepId));
+
+                if (matchingStep != null)
+                {
+                    currentStep = matchingStep;
+                }
+            }
+        }
+
         var (lower, upper) = _evaluator.ComputeBand(currentStep.Target, currentStep.ToleranceMinus, currentStep.TolerancePlus, currentStep.ToleranceMode);
         bool inTolerance = _evaluator.IsInBand(dto.Value, currentStep.Target, currentStep.ToleranceMinus, currentStep.TolerancePlus, currentStep.ToleranceMode);
 
-        // 4. Instrument mismatch check
-        bool isDevOrUniversal = device!.TransmitterId.StartsWith("SIM-UNIVERSAL", StringComparison.OrdinalIgnoreCase);
         if (currentStep.Instrument != device.InstrumentType && !isDevOrUniversal)
         {
             await _hubContext.Clients.Group($"session-{session.SessionId}").SendAsync("hint", new
@@ -480,7 +507,7 @@ public class DeviceApiController : ControllerBase
                 message = $"Step {currentStep.SequenceNo} expects {currentStep.Instrument}, but reading came from {device.InstrumentType} ({device.TransmitterId})."
             }, ct);
 
-            return StatusCode(StatusCodes.Status409Conflict, new
+            return StatusCode(StatusCodes.Status202Accepted, new
             {
                 accepted = false,
                 reason = "UNEXPECTED_INSTRUMENT",
@@ -565,7 +592,7 @@ public class DeviceApiController : ControllerBase
         {
             if (eval.ErrorMessage == "UNEXPECTED_INSTRUMENT")
             {
-                return StatusCode(StatusCodes.Status409Conflict, new
+                return StatusCode(StatusCodes.Status202Accepted, new
                 {
                     accepted = false,
                     reason = "UNEXPECTED_INSTRUMENT"
@@ -730,6 +757,7 @@ public class DeviceApiController : ControllerBase
         var results = new List<object>();
         int processedCount = 0;
         int duplicateCount = 0;
+        int acknowledgedRejectedCount = 0;
 
         var sortedReadings = batch.Readings.OrderBy(r => r.Timestamp ?? DateTime.UtcNow).ToList();
 
@@ -758,10 +786,20 @@ public class DeviceApiController : ControllerBase
             else if (actionResult is ObjectResult obj && obj.Value != null)
             {
                 results.Add(obj.Value);
+                // Clear permanently mismatched readings (UNEXPECTED_INSTRUMENT) so the ESP32 does not spin in an offline 409 retry loop
+                if (obj.StatusCode == StatusCodes.Status202Accepted)
+                {
+                    var reasonProp = obj.Value.GetType().GetProperty("reason");
+                    var reasonVal = reasonProp?.GetValue(obj.Value)?.ToString();
+                    if (string.Equals(reasonVal, "UNEXPECTED_INSTRUMENT", StringComparison.OrdinalIgnoreCase))
+                    {
+                        acknowledgedRejectedCount++;
+                    }
+                }
             }
         }
 
-        if (processedCount == 0 && duplicateCount == 0 && sortedReadings.Count > 0)
+        if (processedCount == 0 && duplicateCount == 0 && acknowledgedRejectedCount == 0 && sortedReadings.Count > 0)
         {
             return StatusCode(StatusCodes.Status409Conflict, new
             {
@@ -779,6 +817,7 @@ public class DeviceApiController : ControllerBase
             total = sortedReadings.Count,
             processed = processedCount,
             duplicates = duplicateCount,
+            rejected = acknowledgedRejectedCount,
             results
         });
     }

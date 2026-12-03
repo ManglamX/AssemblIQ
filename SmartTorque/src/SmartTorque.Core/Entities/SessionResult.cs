@@ -62,6 +62,15 @@ public class SessionResult
     /// <summary>Timestamp recorded by the server upon receipt (UTC).</summary>
     public DateTime ReceivedAt { get; set; } = DateTime.UtcNow;
 
+    /// <summary>Snapshot of the worker Id who performed this measurement.</summary>
+    public string? RecordedByWorkerId { get; set; }
+
+    /// <summary>Snapshot of the operator display name ("Full Name (EmpNo)") at capture time.</summary>
+    public string? RecordedOperator { get; set; }
+
+    /// <summary>Snapshot of the assembly line &amp; workstation ("Line / Station" or "Dept Mode") at capture time.</summary>
+    public string? RecordedLineAndStation { get; set; }
+
     // Navigation
     public Session Session { get; set; } = null!;
 

@@ -1133,6 +1133,12 @@ public class AppDbContext : IdentityDbContext<ApplicationUser>
 
                   .OnDelete(DeleteBehavior.Restrict);
 
+            entity.Property(r => r.RecordedByWorkerId).HasMaxLength(450);
+
+            entity.Property(r => r.RecordedOperator).HasMaxLength(200);
+
+            entity.Property(r => r.RecordedLineAndStation).HasMaxLength(250);
+
             entity.HasOne(r => r.Device)
 
                   .WithMany(d => d.SessionResults)

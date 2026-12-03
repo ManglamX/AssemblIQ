@@ -1374,19 +1374,18 @@ else
             const sel = document.getElementById(selectId);
             if (!sel) return false;
             const opt = Array.from(sel.options).find(o => o.value === String(deviceId));
-            return opt && !opt.disabled && (opt.dataset.online === 'true' || opt.dataset.manual === 'true');
+            return opt && !opt.disabled && (opt.dataset.online === 'true' || opt.dataset.manual === 'true' || opt.dataset.ble !== 'true');
         }
 
         function getEquippedStationTool() {
             // Check live Web Bluetooth connection
             const isBleConnected = !!(window.tohnichiBle && window.tohnichiBle.isConnected);
-            const bleName = (window.tohnichiBle && window.tohnichiBle.device?.name) || localStorage.getItem('assembl_active_ble_tool');
-            if (isBleConnected && bleName) {
+            const bleName = (window.tohnichiBle && window.tohnichiBle.device?.name) || localStorage.getItem('assembl_active_ble_tool') || 'BLE Tool';
+            if (isBleConnected) {
                 const upperBle = bleName.toUpperCase();
                 const isBleVernier = upperBle.includes('VERNIER') || upperBle.includes('CALIPER') || upperBle.includes('MITUTOYO') || upperBle.includes('UWAVE') || upperBle.includes('U-WAVE');
-                const bleId = localStorage.getItem('assembl_active_ble_id')
-                    || (isBleVernier ? localStorage.getItem('assembl_station_vernier_id') : localStorage.getItem('assembl_station_torque_id'))
-                    || '-3';
+                const savedDbId = isBleVernier ? localStorage.getItem('assembl_station_vernier_id') : localStorage.getItem('assembl_station_torque_id');
+                const bleId = (savedDbId && /^-?\d+$/.test(savedDbId)) ? savedDbId : '-3';
                 return {
                     type: 'ble',
                     name: bleName,
@@ -1491,18 +1490,15 @@ else
                                     btnEquip.disabled = true;
                                     btnEquip.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Connecting...';
                                     await window.tohnichiBle.connect();
+                                    btnEquip.disabled = false;
                                     if (window.tohnichiBle) {
-                window.tohnichiBle.onStatusChange = updateStationToolBanner;
-                if (localStorage.getItem('assembl_ble_paired') === 'true' && !window.tohnichiBle.isConnected) {
-                    window.tohnichiBle.autoReconnect().then(ok => {
-                        if (ok) updateStationToolBanner();
-                    });
-                }
-            }
-            updateStationToolBanner();
+                                        window.tohnichiBle.onStatusChange = updateStationToolBanner;
+                                    }
+                                    updateStationToolBanner();
                                     showToastAlert("Bluetooth wrench successfully connected!", "success");
                                 } catch(err) {
                                     console.warn("Connect tool error:", err);
+                                    showToastAlert("Bluetooth error: " + (err?.message || err), "danger");
                                     btnEquip.disabled = false;
                                     if (window.tohnichiBle) {
                 window.tohnichiBle.onStatusChange = updateStationToolBanner;

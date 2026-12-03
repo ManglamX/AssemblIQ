@@ -598,10 +598,13 @@ public static class DataSeeder
             await db.SaveChangesAsync();
             logger.LogInformation("Seeded built-in BLE protocol: {Name}", tohnichi.Name);
         }
-        else if (tohnichi.Name == "Tohnichi CEM3-G-BT (DF-3)" || string.IsNullOrEmpty(tohnichi.CommandDefinitionsJson) || string.IsNullOrEmpty(tohnichi.ExecutionFlowsJson))
+        else if (tohnichi.Name == "Tohnichi CEM3-G-BT (DF-3)" || string.IsNullOrEmpty(tohnichi.CommandDefinitionsJson) || string.IsNullOrEmpty(tohnichi.ExecutionFlowsJson) || tohnichi.ValueField != "2")
         {
             tohnichi.Name = "Tohnichi CEM3-G-BT (BTD / DF-1)";
             tohnichi.Description = "Tohnichi CEM3-G-BT in BTD (Duplex) + DF-1 ASCII telemetry protocol (RE,seq,torque,unit,judgment,serial) with AT037 limit sync.";
+            tohnichi.ValueField = "2";
+            tohnichi.CounterField = "1";
+            tohnichi.UnitField = "3";
             tohnichi.AngleField = null;
             tohnichi.JudgmentField = "4";
             tohnichi.ToolSerialField = "5";

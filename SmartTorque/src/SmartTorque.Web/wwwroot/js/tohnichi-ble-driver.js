@@ -6,7 +6,7 @@
  * wrenches (in BLE mode) as well as the AssemblIQ ESP32 BLE Simulator.
  */
 
-class TohnichiBleDriver {
+var TohnichiBleDriver = window.TohnichiBleDriver || class TohnichiBleDriver {
     constructor() {
         this.SERVICE_UUID = '55df0001-a9b0-11e3-a5e2-000190f08f1e';
         this.TX_CHAR_UUID = '55df0002-a9b0-11e3-a5e2-000190f08f1e'; // Tool -> Browser (Notify)
@@ -39,6 +39,13 @@ class TohnichiBleDriver {
         this.onCommandResponse = null;
         this.onStatusChange = null;
         this.onConnected = null;
+
+        // Watchdog: detect silent BLE power-off even if OS delays gattserverdisconnected
+        setInterval(() => {
+            if (this.isConnected && this.device && this.device.gatt && !this.device.gatt.connected) {
+                this.handleDisconnect();
+            }
+        }, 2000);
     }
 
     /**
@@ -147,13 +154,25 @@ class TohnichiBleDriver {
 
             // Connect to GATT Server and bind mapped BLE protocol
             this.server = await this.device.gatt.connect();
-            const bound = await this.bindProtocolGatt(this.device, this.server);
+            await new Promise(r => setTimeout(r, 150));
+            let bound;
+            try {
+                bound = await this.bindProtocolGatt(this.device, this.server);
+            } catch (gattErr) {
+                await new Promise(r => setTimeout(r, 300));
+                bound = await this.bindProtocolGatt(this.device, this.server);
+            }
             this.service = bound.service;
             this.txChar = bound.txChar;
             this.rxChar = bound.rxChar;
             this.txChar.removeEventListener('characteristicvaluechanged', this._boundNotificationHandler);
             this.txChar.addEventListener('characteristicvaluechanged', this._boundNotificationHandler);
-            await this.txChar.startNotifications();
+            try {
+                await this.txChar.startNotifications();
+            } catch (notifErr) {
+                await new Promise(r => setTimeout(r, 250));
+                await this.txChar.startNotifications();
+            }
 
             this.isConnected = true;
 
@@ -162,7 +181,7 @@ class TohnichiBleDriver {
             localStorage.setItem('assembl_ble_auto_connect', 'true');
             localStorage.setItem('assembl_active_ble_tool', this.device.name || 'CEM3-G-BT');
             localStorage.setItem('assembl_active_ble_serial', this.toolSerial || '704620P');
-            if (this.device.id) localStorage.setItem('assembl_active_ble_id', this.device.id);
+            if (this.device.id) localStorage.setItem('assembl_ble_gatt_id', this.device.id);
 
             this.updateStatus(`Connected: ${this.device.name}`, "success");
             console.log(`[Tohnichi BLE] Successfully connected to ${this.device.name}!`);
@@ -207,7 +226,7 @@ class TohnichiBleDriver {
                     const devices = await navigator.bluetooth.getDevices();
                     const targetName = localStorage.getItem('assembl_active_ble_tool');
                     const targetSerial = localStorage.getItem('assembl_active_ble_serial');
-                    const targetId = localStorage.getItem('assembl_active_ble_id');
+                    const targetId = localStorage.getItem('assembl_ble_gatt_id') || localStorage.getItem('assembl_active_ble_id');
 
                     cemDevice = devices.find(d =>
                         (targetId && d.id === targetId) ||
@@ -741,7 +760,8 @@ class TohnichiBleDriver {
             this.onStatusChange(message, variant);
         }
     }
-}
+};
 
+window.TohnichiBleDriver = TohnichiBleDriver;
 // Global Singleton Instance (Preserves live connection across page interactions)
 window.tohnichiBle = window.tohnichiBle || new TohnichiBleDriver();

@@ -1096,7 +1096,7 @@
             });
         }
 
-        function resetTemplateEditor() {
+        function resetTemplateEditor(silent) {
             setTemplateEditorMode(false);
             if (genTplName) {
                 genTplName.value = "";
@@ -1115,10 +1115,12 @@
             if (genImageRow) genImageRow.classList.add("d-none");
             if (genImagePlaceholder) genImagePlaceholder.classList.remove("d-none");
             if (genMarkerPanel) genMarkerPanel.classList.add("d-none");
-            if (genUploadBtnText) genUploadBtnText.textContent = "Upload Component Drawing / Photo";
+            if (genUploadBtnText) genUploadBtnText.textContent = "Choose Component Image";
             if (btnGenEditImage) btnGenEditImage.classList.add("d-none");
             if (btnGenRemoveImage) btnGenRemoveImage.classList.add("d-none");
             if (genMarkerLayer) genMarkerLayer.innerHTML = "";
+            var fileInp = document.getElementById("gen-image-file");
+            if (fileInp) fileInp.value = "";
 
             var qCountEl = document.getElementById("quick-bolt-count");
             var qTargetEl = document.getElementById("quick-target");
@@ -1131,7 +1133,9 @@
                 populateQuickSteps(qCount, qTarget, qTol);
             }
             renderStep2AddedTemplates();
-            showAlert("Switched to new template creation mode.", false, 2);
+            if (!silent) {
+                showAlert("Switched to new template creation mode.", false, 2);
+            }
         }
 
         var btnCancelTop = document.getElementById("btn-cancel-edit-template");
@@ -1677,25 +1681,26 @@
 
         function syncModeTexts() {
             var isVernier = isVernierMode();
+            var isMixed = isMixedMode();
             var unitLabels = document.querySelectorAll(".unit-label");
-            var u = isVernier ? "mm" : "N·m";
+            var u = isMixed ? "N·m / mm" : (isVernier ? "mm" : "N·m");
             unitLabels.forEach(function (l) { l.textContent = u; });
 
             var countLbl = document.getElementById("quick-count-label");
-            if (countLbl) countLbl.textContent = isVernier ? "Distance Count" : "Bolt Count";
+            if (countLbl) countLbl.textContent = isMixed ? "Step Count" : (isVernier ? "Distance Count" : "Bolt Count");
             var presetHeading = document.getElementById("quick-preset-heading");
-            if (presetHeading) presetHeading.textContent = isVernier ? "Quick Distance Preset" : "Quick Bolt Preset";
+            if (presetHeading) presetHeading.textContent = isMixed ? "Quick Step Preset" : (isVernier ? "Quick Distance Preset" : "Quick Bolt Preset");
             var stepsHeading = document.getElementById("gen-steps-type-heading");
-            if (stepsHeading) stepsHeading.textContent = isVernier ? "Measurement Steps" : "Fastening Steps";
+            if (stepsHeading) stepsHeading.textContent = isMixed ? "Steps" : (isVernier ? "Measurement Steps" : "Fastening Steps");
             var addBtnText = document.getElementById("btn-add-step-text");
-            if (addBtnText) addBtnText.textContent = isVernier ? "Add Distance Step" : "Add Bolt Step";
+            if (addBtnText) addBtnText.textContent = isMixed ? "Add Step" : (isVernier ? "Add Distance Step" : "Add Bolt Step");
             var colMarker = document.getElementById("col-header-marker");
-            if (colMarker) colMarker.textContent = isVernier ? "Marker" : "Pin";
+            if (colMarker) colMarker.textContent = (isVernier || isMixed) ? "Marker" : "Pin";
 
             var markerTooltip = document.getElementById("gen-marker-tooltip");
             if (markerTooltip) {
-                markerTooltip.setAttribute("data-tooltip", isVernier
-                    ? "Click 2 points for distance · Click circle for radius · drag grips to adjust"
+                markerTooltip.setAttribute("data-tooltip", (isVernier || isMixed)
+                    ? "Select Bolt, Line, or Radius and click image to place marker · drag grips to adjust"
                     : "Click image to pin bolt position · drag a pin to move it");
             }
             var instrIcon = document.getElementById("gen-marker-instruction-icon");
@@ -1712,13 +1717,11 @@
             }
             var mmInstr = document.getElementById("mm-placement-instruction");
             if (mmInstr) {
-                mmInstr.innerHTML = isVernier
-                    ? "Click 2 points for linear distance or click circle for radius &middot; drag grips to fine-tune"
+                mmInstr.innerHTML = (isVernier || isMixed)
+                    ? "Select Bolt, Line, or Radius and click image to place &middot; drag grips to fine-tune"
                     : "Click the image to place the pin &middot; drag a pin to fine-tune it";
             }
 
-            var isVernier = isVernierMode();
-            var isMixed = isMixedMode();
             var vernierToolbar = document.getElementById("vernier-type-toolbar");
             if (vernierToolbar) vernierToolbar.classList.toggle("d-none", !(isVernier || isMixed));
             var boltTypeBtn = document.getElementById("btn-type-bolt");
@@ -1734,19 +1737,27 @@
                 b.classList.toggle("d-none", !(isVernier || isMixed));
             });
 
-            // Automatically adapt step labels when switching between Vernier and Torque mode
+            // Automatically adapt unplaced generic step labels when switching modes
             var rows = genStepsTbody ? genStepsTbody.querySelectorAll(".gen-step-row") : [];
             rows.forEach(function (r, idx) {
                 var lblInput = r.querySelector(".step-label");
                 if (lblInput) {
                     var v = lblInput.value.trim();
-                    if (isVernier) {
-                        if (/^bolt\s*\d+$/i.test(v) || !v) {
+                    if (isMixed) {
+                        if (!isRowMarkerPlaced(r) && (/^(bolt|distance|dimension|radius|r|step)\s*\d*$/i.test(v) || !v)) {
+                            lblInput.value = "Step " + (idx + 1);
+                            var dimInp = r.querySelector(".step-dim-type");
+                            if (dimInp) dimInp.value = "";
+                            var iconEl = r.querySelector(".dim-type-icon");
+                            if (iconEl) iconEl.textContent = "?";
+                        }
+                    } else if (isVernier) {
+                        if (/^(bolt|step)\s*\d+$/i.test(v) || !v) {
                             var dimType = getStepDimType("", r);
                             lblInput.value = dimType === "radius" ? ("Radius " + (idx + 1)) : ("Distance " + (idx + 1));
                         }
                     } else {
-                        if (/^(distance|dimension|radius|r)\s*\d+$/i.test(v) || !v) {
+                        if (/^(distance|dimension|radius|r|step)\s*\d+$/i.test(v) || !v) {
                             lblInput.value = "Bolt " + (idx + 1);
                         }
                     }
@@ -1760,9 +1771,18 @@
             if (tr) {
                 var dimInput = tr.querySelector(".step-dim-type");
                 if (dimInput && dimInput.value) return dimInput.value;
+                var rowLbl = tr.querySelector(".step-label");
+                if (!label && rowLbl) label = rowLbl.value;
             }
-            if (!label) return "distance";
-            var l = label.trim().toLowerCase();
+            var l = (label || "").trim().toLowerCase();
+            if (isMixedMode()) {
+                if (!l || /^step\s*\d*$/i.test(l)) return "";
+                if (/^(bolt|torque|fastener|screw|nut)/i.test(l)) return "torque";
+                if (/^(r\b|r\d|radius|rad)/i.test(l) || /\bradius\b/i.test(l)) return "radius";
+                if (/^(distance|dimension|line|length|width|gap|dist)/i.test(l)) return "distance";
+                return "";
+            }
+            if (!l) return "distance";
             if (/^(r\b|r\d|radius|rad)/i.test(l) || /\bradius\b/i.test(l)) return "radius";
             return "distance";
         }
@@ -1774,32 +1794,47 @@
             var tr = rows[currentSelectedStep];
             if (!tr) return;
             var dimTypeInput = tr.querySelector(".step-dim-type");
+            var prevType = dimTypeInput ? dimTypeInput.value : "";
             if (dimTypeInput) dimTypeInput.value = type;
             var lblInput = tr.querySelector(".step-label");
             var seq = currentSelectedStep + 1;
             if (lblInput) {
                 var cur = lblInput.value.trim();
-                if (/^(dimension|distance|bolt|r|radius)\s*\d+$/i.test(cur) || !cur) {
+                if (/^(step|dimension|distance|bolt|r|radius)\s*\d*$/i.test(cur) || !cur) {
                     lblInput.value = type === "torque" ? ("Bolt " + seq) : (type === "radius" ? ("Radius " + seq) : ("Distance " + seq));
                 }
             }
             var typeBtn = tr.querySelector(".step-dim-type-btn");
-            if (typeBtn) {
-                typeBtn.querySelector(".dim-type-icon").textContent = type === "torque" ? "🔧" : (type === "radius" ? "R" : "↔");
+            var iconSpan = typeBtn ? typeBtn.querySelector(".dim-type-icon") : null;
+            if (iconSpan) {
+                iconSpan.textContent = type === "torque" ? "🔧" : (type === "radius" ? "R" : "↔");
             }
-            if (type === "radius" || type === "torque") {
-                var inpX2 = tr.querySelector(".step-marker-x2");
-                var inpY2 = tr.querySelector(".step-marker-y2");
-                if (inpX2) inpX2.value = "";
-                if (inpY2) inpY2.value = "";
-            }
-            var placed = isRowMarkerPlaced(tr);
-            var pinIcon = tr.querySelector(".btn-marker-pin i");
-            if (pinIcon) {
+            if (prevType && prevType !== type) {
+                // Switching marker type resets stale coordinates so the user can cleanly place the new type anywhere (even at the same spot)
                 var inpX1 = tr.querySelector(".step-marker-x");
                 var inpY1 = tr.querySelector(".step-marker-y");
-                var hasP1 = inpX1 && inpY1 && inpX1.value && inpY1.value;
-                pinIcon.className = placed ? "bi bi-rulers text-success" : (hasP1 ? "bi bi-rulers text-warning" : "bi bi-geo-alt text-secondary opacity-50");
+                var inpX2 = tr.querySelector(".step-marker-x2");
+                var inpY2 = tr.querySelector(".step-marker-y2");
+                if (inpX1) inpX1.value = "";
+                if (inpY1) inpY1.value = "";
+                if (inpX2) inpX2.value = "";
+                if (inpY2) inpY2.value = "";
+            } else if (type === "radius" || type === "torque") {
+                var inpX2b = tr.querySelector(".step-marker-x2");
+                var inpY2b = tr.querySelector(".step-marker-y2");
+                if (inpX2b) inpX2b.value = "";
+                if (inpY2b) inpY2b.value = "";
+            }
+            var placed = isRowMarkerPlaced(tr);
+            var stepIsVern = type === "distance" || type === "radius";
+            var pinIcon = tr.querySelector(".btn-marker-pin i");
+            if (pinIcon) {
+                var chkX1 = tr.querySelector(".step-marker-x");
+                var chkY1 = tr.querySelector(".step-marker-y");
+                var hasP1 = chkX1 && chkY1 && chkX1.value && chkY1.value;
+                pinIcon.className = placed
+                    ? (stepIsVern ? "bi bi-rulers text-success" : "bi bi-geo-alt-fill text-success")
+                    : (hasP1 && stepIsVern ? "bi bi-rulers text-warning" : "bi bi-geo-alt text-secondary opacity-50");
             }
             tr.classList.toggle("table-danger", !placed);
 
@@ -1812,16 +1847,27 @@
         function syncVernierTypeButtons(type) {
             document.querySelectorAll("#vernier-type-btn-group button, #mm-vernier-toolbar button").forEach(function (b) {
                 var bt = b.dataset.vernierType || b.dataset.type;
-                var isMatch = bt === type;
+                var isMatch = !!type && bt === type;
                 b.classList.toggle("active", isMatch);
-                b.classList.toggle("btn-success", isMatch);
-                b.classList.toggle("btn-outline-success", !isMatch);
+                if (bt === "torque") {
+                    b.classList.toggle("btn-primary", isMatch);
+                    b.classList.toggle("btn-outline-primary", !isMatch);
+                    b.classList.remove("btn-success", "btn-outline-success");
+                } else {
+                    b.classList.toggle("btn-success", isMatch);
+                    b.classList.toggle("btn-outline-success", !isMatch);
+                    b.classList.remove("btn-primary", "btn-outline-primary");
+                }
             });
             var hint = document.getElementById("vernier-type-hint");
             if (hint) {
-                hint.setAttribute("data-tooltip", type === "radius"
-                    ? "Click 2 points: Center & Circumference edge"
-                    : "Click 2 points: Start & End of distance");
+                hint.setAttribute("data-tooltip", type === "torque"
+                    ? "Click 1 point on image to drop bolt pin"
+                    : (type === "radius"
+                        ? "Click 1 point on circle / arc edge"
+                        : (type === "distance"
+                            ? "Click 2 points: Start & End of distance"
+                            : "Select Bolt, Line, or Radius before placing marker")));
             }
         }
 
@@ -1841,19 +1887,24 @@
             var hasP1 = markerX != null && markerY != null && !isNaN(parseFloat(markerX)) && !isNaN(parseFloat(markerY));
             var hasP2 = markerX2 != null && markerY2 != null && !isNaN(parseFloat(markerX2)) && !isNaN(parseFloat(markerY2));
             var isVernier = isVernierMode();
-            var isPlaced = isVernier ? (hasP1 && hasP2) : hasP1;
+            var isMixed = isMixedMode();
+            var dimType = isMixed
+                ? (/^(r\b|r\d|radius|rad)/i.test(label) ? "radius"
+                    : (/^(distance|dimension)/i.test(label) || hasP2 ? "distance"
+                        : (/^bolt/i.test(label) || hasP1 ? "torque" : "")))
+                : getStepDimType(label);
+            var dimTypeIcon = dimType === "torque" ? "🔧" : (dimType === "radius" ? "R" : (dimType === "distance" ? "↔" : "?"));
+            var isStepVern = isVernier || (isMixed && (dimType === "distance" || dimType === "radius"));
+            var isPlaced = (isStepVern && dimType === "distance") ? (hasP1 && hasP2) : hasP1;
 
             var pinIconClass = isPlaced
-                ? (isVernier ? "bi-rulers text-success" : "bi-geo-alt-fill text-success")
-                : (hasP1 && isVernier ? "bi-rulers text-warning" : "bi-geo-alt text-secondary opacity-50");
+                ? (isStepVern ? "bi-rulers text-success" : "bi-geo-alt-fill text-success")
+                : (hasP1 && isStepVern ? "bi-rulers text-warning" : "bi-geo-alt text-secondary opacity-50");
 
-            var dimType = getStepDimType(label);
-            var dimTypeIcon = dimType === "radius" ? "R" : "↔";
-
-            var labelCellHtml = isVernier
+            var labelCellHtml = (isVernier || isMixed)
                 ? ('<td>' +
                     '<div class="input-group input-group-sm">' +
-                        '<button type="button" class="btn btn-outline-secondary px-1 step-dim-type-btn" title="Toggle: Line Distance (↔) / Radius (R)">' +
+                        '<button type="button" class="btn btn-outline-secondary px-1 step-dim-type-btn" title="Toggle: Bolt / Line Distance / Radius">' +
                             '<span class="dim-type-icon fw-bold" style="font-size:11px; font-family:monospace; min-width:14px; display:inline-block;">' + dimTypeIcon + '</span>' +
                         '</button>' +
                         '<input type="text" class="form-control form-control-sm py-0 step-label" value="' + label + '" />' +
@@ -1885,35 +1936,45 @@
                     e.stopPropagation();
                     var cur = getStepDimType(lblInput.value, tr);
                     var nextType = isMixedMode()
-                        ? (cur === "torque" ? "distance" : (cur === "distance" ? "radius" : "torque"))
+                        ? (!cur || cur === "radius" ? "torque" : (cur === "torque" ? "distance" : "radius"))
                         : (cur === "distance" ? "radius" : "distance");
                     var dimInput = tr.querySelector(".step-dim-type");
                     if (dimInput) dimInput.value = nextType;
                     if (nextType === "torque") {
                         lblInput.value = "Bolt " + seq;
                         typeBtn.querySelector(".dim-type-icon").textContent = "🔧";
-                        var inpX2 = tr.querySelector(".step-marker-x2");
-                        var inpY2 = tr.querySelector(".step-marker-y2");
-                        if (inpX2) inpX2.value = "";
-                        if (inpY2) inpY2.value = "";
                     } else if (nextType === "radius") {
                         lblInput.value = "Radius " + seq;
                         typeBtn.querySelector(".dim-type-icon").textContent = "R";
-                        var inpX2 = tr.querySelector(".step-marker-x2");
-                        var inpY2 = tr.querySelector(".step-marker-y2");
-                        if (inpX2) inpX2.value = "";
-                        if (inpY2) inpY2.value = "";
                     } else {
                         lblInput.value = "Distance " + seq;
                         typeBtn.querySelector(".dim-type-icon").textContent = "↔";
                     }
-                    var placed = isRowMarkerPlaced(tr);
-                    var pinIcon = tr.querySelector(".btn-marker-pin i");
-                    if (pinIcon) {
+                    if (cur && cur !== nextType) {
                         var inpX1 = tr.querySelector(".step-marker-x");
                         var inpY1 = tr.querySelector(".step-marker-y");
-                        var hasP1 = inpX1 && inpY1 && inpX1.value && inpY1.value;
-                        pinIcon.className = placed ? "bi bi-rulers text-success" : (hasP1 ? "bi bi-rulers text-warning" : "bi bi-geo-alt text-secondary opacity-50");
+                        var inpX2 = tr.querySelector(".step-marker-x2");
+                        var inpY2 = tr.querySelector(".step-marker-y2");
+                        if (inpX1) inpX1.value = "";
+                        if (inpY1) inpY1.value = "";
+                        if (inpX2) inpX2.value = "";
+                        if (inpY2) inpY2.value = "";
+                    } else if (nextType === "radius" || nextType === "torque") {
+                        var inpX2c = tr.querySelector(".step-marker-x2");
+                        var inpY2c = tr.querySelector(".step-marker-y2");
+                        if (inpX2c) inpX2c.value = "";
+                        if (inpY2c) inpY2c.value = "";
+                    }
+                    var placed = isRowMarkerPlaced(tr);
+                    var stepIsVern = nextType === "distance" || nextType === "radius";
+                    var pinIcon = tr.querySelector(".btn-marker-pin i");
+                    if (pinIcon) {
+                        var chkX1 = tr.querySelector(".step-marker-x");
+                        var chkY1 = tr.querySelector(".step-marker-y");
+                        var hasP1 = chkX1 && chkY1 && chkX1.value && chkY1.value;
+                        pinIcon.className = placed
+                            ? (stepIsVern ? "bi bi-rulers text-success" : "bi bi-geo-alt-fill text-success")
+                            : (hasP1 && stepIsVern ? "bi bi-rulers text-warning" : "bi bi-geo-alt text-secondary opacity-50");
                     }
                     tr.classList.toggle("table-danger", !placed);
                     if (currentSelectedStep === (seq - 1)) {
@@ -1926,11 +1987,11 @@
 
                 lblInput.addEventListener("input", function () {
                     var dt = getStepDimType(this.value, tr);
-                    var icon = dt === "radius" ? "R" : "↔";
+                    var icon = dt === "torque" ? "🔧" : (dt === "radius" ? "R" : (dt === "distance" ? "↔" : "?"));
                     var iconEl = typeBtn.querySelector(".dim-type-icon");
                     if (iconEl) iconEl.textContent = icon;
                     var dimInput = tr.querySelector(".step-dim-type");
-                    if (dimInput) dimInput.value = dt;
+                    if (dimInput && dt) dimInput.value = dt;
                     syncVernierTypeButtons(dt);
                     renderGenMarkers();
                     if (typeof renderMmMarkers === "function") renderMmMarkers();
@@ -1963,8 +2024,9 @@
             var r = rows[idx];
             var lbl = r ? r.querySelector(".step-label") : null;
             var isVernier = isVernierMode();
-            var stepType = isVernier ? getStepDimType(lbl ? lbl.value : "", r) : "torque";
-            var defaultPrefix = isVernier ? (stepType === "radius" ? "Radius " : "Distance ") : "Bolt ";
+            var isMixed = isMixedMode();
+            var stepType = (isVernier || isMixed) ? getStepDimType(lbl ? lbl.value : "", r) : "torque";
+            var defaultPrefix = (isMixed && !stepType) ? "Step " : (stepType === "torque" ? "Bolt " : (stepType === "radius" ? "Radius " : "Distance "));
             var stepName = (lbl && lbl.value.trim()) ? lbl.value.trim() : (defaultPrefix + (idx + 1));
             if (isVernier) {
                 stepName = stepName.replace(/^bolt\s*/i, stepType === "radius" ? "Radius " : "Distance ");
@@ -1987,22 +2049,25 @@
                 var hasP2 = mx2 && my2 && mx2.value && my2.value;
 
                 var prompt = "";
-                if (isVernier) {
+                var needsChoice = isMixed && !stepType;
+                if (isVernier || isMixed) {
                     syncVernierTypeButtons(stepType);
-                    if (stepType === "radius") {
-                        if (hasP1) {
-                            prompt = "Radius mapped. Drag point on circle to adjust, or click to re-position.";
-                        } else {
-                            prompt = "Click on the circle / arc to place radius marker.";
-                        }
+                }
+                if (needsChoice) {
+                    prompt = "Select Bolt (N·m), Line (Distance), or Radius above before placing marker.";
+                } else if ((isVernier || isMixed) && stepType === "radius") {
+                    if (hasP1) {
+                        prompt = "Radius mapped. Drag point on circle to adjust, or click to re-position.";
                     } else {
-                        if (hasP1 && !hasP2) {
-                            prompt = "Point 1 placed. Click 2nd point on the image to measure distance.";
-                        } else if (hasP1 && hasP2) {
-                            prompt = "Line distance mapped. Drag snap grips to adjust, or click to re-measure.";
-                        } else {
-                            prompt = "Click 1st point (start of distance) on the image.";
-                        }
+                        prompt = "Click on the circle / arc to place radius marker.";
+                    }
+                } else if ((isVernier || isMixed) && stepType === "distance") {
+                    if (hasP1 && !hasP2) {
+                        prompt = "Point 1 placed. Click 2nd point on the image to measure distance.";
+                    } else if (hasP1 && hasP2) {
+                        prompt = "Line distance mapped. Drag snap grips to adjust, or click to re-measure.";
+                    } else {
+                        prompt = "Click 1st point (start of distance) on the image.";
                     }
                 } else {
                     if (hasP1) {
@@ -2011,10 +2076,19 @@
                         prompt = "Click on the image below to drop pin.";
                     }
                 }
-                if (selInstr) selInstr.textContent = prompt;
+                if (selInstr) {
+                    selInstr.textContent = prompt;
+                    selInstr.classList.toggle("text-danger", needsChoice);
+                    selInstr.classList.toggle("fw-semibold", needsChoice);
+                }
                 var stepTooltip = document.getElementById("gen-step-tooltip");
                 if (stepTooltip) stepTooltip.setAttribute("data-tooltip", prompt);
-                if (mmInstr) mmInstr.textContent = prompt;
+                if (mmInstr) {
+                    mmInstr.textContent = prompt;
+                    mmInstr.classList.toggle("text-muted", !needsChoice);
+                    mmInstr.classList.toggle("text-danger", needsChoice);
+                    mmInstr.classList.toggle("fw-semibold", needsChoice);
+                }
             }
         }
 
@@ -2075,7 +2149,7 @@
             target = parseFloat(target) || 25.0;
             tol = parseFloat(tol) || 2.0;
 
-            var prefix = isVernierMode() ? "Distance " : "Bolt ";
+            var prefix = isMixedMode() ? "Step " : (isVernierMode() ? "Distance " : "Bolt ");
             for (var i = 1; i <= count; i++) {
                 genStepsTbody.appendChild(createGenStepRow(i, prefix + i, target, tol));
             }
@@ -2107,7 +2181,7 @@
                 var nextSeq = (genStepsTbody ? genStepsTbody.querySelectorAll(".gen-step-row").length : 0) + 1;
                 var defTarget = document.getElementById("quick-target") ? document.getElementById("quick-target").value : "25.0";
                 var defTol = document.getElementById("quick-tol") ? document.getElementById("quick-tol").value : "2.0";
-                var prefix = isVernierMode() ? "Distance " : "Bolt ";
+                var prefix = isMixedMode() ? "Step " : (isVernierMode() ? "Distance " : "Bolt ");
                 var row = createGenStepRow(nextSeq, prefix + nextSeq, defTarget, defTol);
                 genStepsTbody.appendChild(row);
                 updateGenStepCount();
@@ -2320,7 +2394,7 @@
             var placed = isRowMarkerPlaced(row);
             var pinIcon = row.querySelector(".btn-marker-pin i");
             if (pinIcon) {
-                if (isVernierMode()) {
+                if (isStepVernier(row)) {
                     var hasP1 = inputX && inputY && inputX.value && inputY.value;
                     pinIcon.className = placed ? "bi bi-rulers text-success" : (hasP1 ? "bi bi-rulers text-warning" : "bi bi-geo-alt text-secondary opacity-50");
                 } else {
@@ -2372,6 +2446,7 @@
             h.className = "cad-snap-node" + (isSelected ? " active-node" : "");
             h.style.left = clampPct(x) + "%";
             h.style.top = clampPct(y) + "%";
+            h.style.pointerEvents = isSelected ? "auto" : "none";
             h.dataset.stepIndex = idx;
             h.dataset.pointNum = pointNum;
             h.title = "Step #" + (idx + 1) + " (Point " + pointNum + ") - Drag Osnap grip to adjust";
@@ -2554,6 +2629,7 @@
                         var dot = buildGenMarkerDot(idx, getRowMarkerSize(tr));
                         dot.style.left = x1 + "%";
                         dot.style.top = y1 + "%";
+                        dot.style.pointerEvents = isSelected ? "auto" : "none";
                         dot.textContent = idx + 1;
                         layer.appendChild(dot);
                         if (isModal) attachMmDot(dot, idx); else attachGenMarkerDot(dot, idx);
@@ -2584,8 +2660,8 @@
                             txtRad.style.stroke = "#ffffff";
                             txtRad.style.strokeWidth = "3px";
                             txtRad.style.strokeLinejoin = "round";
-                            txtRad.style.cursor = "pointer";
-                            txtRad.style.pointerEvents = "auto";
+                            txtRad.style.cursor = isSelected ? "pointer" : "default";
+                            txtRad.style.pointerEvents = isSelected ? "auto" : "none";
                             txtRad.textContent = "R " + targetVal;
                             txtRad.addEventListener("click", function (e) {
                                 e.stopPropagation();
@@ -2691,8 +2767,8 @@
                             txtLin.style.stroke = "#ffffff";
                             txtLin.style.strokeWidth = "2.5px";
                             txtLin.style.strokeLinejoin = "round";
-                            txtLin.style.cursor = "pointer";
-                            txtLin.style.pointerEvents = "auto";
+                            txtLin.style.cursor = isSelected ? "pointer" : "default";
+                            txtLin.style.pointerEvents = isSelected ? "auto" : "none";
                             txtLin.textContent = targetVal + " mm";
                             txtLin.addEventListener("click", function(e) {
                                 e.stopPropagation();
@@ -2782,19 +2858,43 @@
             var targetRow = rows[currentSelectedStep];
             if (!targetRow) return;
 
+            if (isMixedMode() && !getStepDimType("", targetRow)) {
+                var warnMsg = "Select Bolt (N·m), Line (Distance), or Radius / Arc (R) above before placing marker.";
+                var selInstr = document.getElementById("gen-selected-step-instruction");
+                var mmInstr = document.getElementById("mm-placement-instruction");
+                if (selInstr) {
+                    selInstr.textContent = warnMsg;
+                    selInstr.classList.add("text-danger", "fw-semibold");
+                }
+                if (mmInstr) {
+                    mmInstr.textContent = warnMsg;
+                    mmInstr.classList.remove("text-muted");
+                    mmInstr.classList.add("text-danger", "fw-semibold");
+                }
+                if (typeof showAlert === "function") showAlert(warnMsg, true, 2);
+                return;
+            }
+
             var isVernier = isStepVernier(targetRow);
+            var placedType = isVernier ? getStepDimType("", targetRow) : "torque";
+            if (isMixedMode() || isVernierMode()) {
+                var lblInp = targetRow.querySelector(".step-label");
+                if (lblInp) {
+                    var curLbl = lblInp.value.trim();
+                    if (/^(step|dimension|distance|bolt|r|radius)\s*\d*$/i.test(curLbl) || !curLbl) {
+                        var seqNo = currentSelectedStep + 1;
+                        lblInp.value = placedType === "torque" ? ("Bolt " + seqNo) : (placedType === "radius" ? ("Radius " + seqNo) : ("Distance " + seqNo));
+                    }
+                }
+            }
 
             if (!isVernier) {
                 updateRowMarker(currentSelectedStep, x, y, "", "");
+                updateStepInstructionPrompt(currentSelectedStep);
                 renderGenMarkers();
                 if (isModal) renderMmMarkers();
 
-                for (var i = 0; i < rows.length; i++) {
-                    if (!isRowMarkerPlaced(rows[i])) {
-                        if (isModal) selectMmInplace(i); else selectGenStep(i);
-                        break;
-                    }
-                }
+                autoAdvanceToNextUnplacedStep(isModal);
             } else {
                 var dimType = getStepDimType("", targetRow);
                 if (dimType === "radius") {
@@ -2888,25 +2988,29 @@
                     return;
                 }
 
-                // Vernier mode near-miss selection: clicking close to an existing dimension selects it
-                for (var vn = 0; vn < rows.length; vn++) {
-                    var vx1 = rows[vn].querySelector(".step-marker-x");
-                    var vy1 = rows[vn].querySelector(".step-marker-y");
-                    var vx2 = rows[vn].querySelector(".step-marker-x2");
-                    var vy2 = rows[vn].querySelector(".step-marker-y2");
-                    if (!vx1 || !vy1 || !vx1.value || !vy1.value) continue;
-                    var vpx1 = rect.left + parseFloat(vx1.value) / 100 * rect.width;
-                    var vpy1 = rect.top + parseFloat(vy1.value) / 100 * rect.height;
-                    if (Math.hypot(clientX - vpx1, clientY - vpy1) <= 18 || Math.hypot(clientX - vpx1, clientY - (vpy1 - 13)) <= 18) {
-                        selectGenStep(vn);
-                        return;
-                    }
-                    if (vx2 && vy2 && vx2.value && vy2.value) {
-                        var vpx2 = rect.left + parseFloat(vx2.value) / 100 * rect.width;
-                        var vpy2 = rect.top + parseFloat(vy2.value) / 100 * rect.height;
-                        if (Math.hypot(clientX - vpx2, clientY - vpy2) <= 18 || Math.hypot(clientX - (vpx1 + vpx2)/2, clientY - (vpy1 + vpy2)/2) <= 18) {
+                // Vernier mode near-miss selection (skipped in Mixed mode or while placing an unplaced step so overlapping/same-point placement always works)
+                var curSelRow = rows[currentSelectedStep];
+                if (!isMixedMode() && curSelRow && isRowMarkerPlaced(curSelRow)) {
+                    for (var vn = 0; vn < rows.length; vn++) {
+                        if (vn === currentSelectedStep) continue;
+                        var vx1 = rows[vn].querySelector(".step-marker-x");
+                        var vy1 = rows[vn].querySelector(".step-marker-y");
+                        var vx2 = rows[vn].querySelector(".step-marker-x2");
+                        var vy2 = rows[vn].querySelector(".step-marker-y2");
+                        if (!vx1 || !vy1 || !vx1.value || !vy1.value) continue;
+                        var vpx1 = rect.left + parseFloat(vx1.value) / 100 * rect.width;
+                        var vpy1 = rect.top + parseFloat(vy1.value) / 100 * rect.height;
+                        if (Math.hypot(clientX - vpx1, clientY - vpy1) <= 18 || Math.hypot(clientX - vpx1, clientY - (vpy1 - 13)) <= 18) {
                             selectGenStep(vn);
                             return;
+                        }
+                        if (vx2 && vy2 && vx2.value && vy2.value) {
+                            var vpx2 = rect.left + parseFloat(vx2.value) / 100 * rect.width;
+                            var vpy2 = rect.top + parseFloat(vy2.value) / 100 * rect.height;
+                            if (Math.hypot(clientX - vpx2, clientY - vpy2) <= 18 || Math.hypot(clientX - (vpx1 + vpx2)/2, clientY - (vpy1 + vpy2)/2) <= 18) {
+                                selectGenStep(vn);
+                                return;
+                            }
                         }
                     }
                 }
@@ -2975,6 +3079,18 @@
             mmLayer.style.top = (rect.top - wrapRect.top) + "px";
             mmLayer.style.width = rect.width + "px";
             mmLayer.style.height = rect.height + "px";
+        }
+        window.addEventListener("resize", function () {
+            if (mmModalEl && mmModalEl.classList.contains("show")) {
+                renderMmMarkers();
+            }
+        });
+        if (mmImage && typeof ResizeObserver !== "undefined") {
+            new ResizeObserver(function () {
+                if (mmModalEl && mmModalEl.classList.contains("show")) {
+                    renderMmMarkers();
+                }
+            }).observe(mmImage);
         }
 
         function renderMmMarkers() {
@@ -3110,29 +3226,33 @@
                     return;
                 }
 
-                // Vernier mode near-miss selection inside modal:
-                for (var vn2 = 0; vn2 < rows.length; vn2++) {
-                    var mx1 = rows[vn2].querySelector(".step-marker-x");
-                    var my1 = rows[vn2].querySelector(".step-marker-y");
-                    var mx2 = rows[vn2].querySelector(".step-marker-x2");
-                    var my2 = rows[vn2].querySelector(".step-marker-y2");
-                    if (!mx1 || !my1 || !mx1.value || !my1.value) continue;
-                    var mpx1 = rect.left + parseFloat(mx1.value) / 100 * rect.width;
-                    var mpy1 = rect.top + parseFloat(my1.value) / 100 * rect.height;
-                    if (Math.hypot(event.clientX - mpx1, event.clientY - mpy1) <= 18 || Math.hypot(event.clientX - mpx1, event.clientY - (mpy1 - 13)) <= 18) {
-                        selectMmInplace(vn2);
-                        renderMmMarkers();
-                        renderGenMarkers();
-                        return;
-                    }
-                    if (mx2 && my2 && mx2.value && my2.value) {
-                        var mpx2 = rect.left + parseFloat(mx2.value) / 100 * rect.width;
-                        var mpy2 = rect.top + parseFloat(my2.value) / 100 * rect.height;
-                        if (Math.hypot(event.clientX - mpx2, event.clientY - mpy2) <= 18 || Math.hypot(event.clientX - (mpx1 + mpx2)/2, event.clientY - (mpy1 + mpy2)/2) <= 18) {
+                // Vernier mode near-miss selection inside modal (skipped in Mixed mode or while placing an unplaced step)
+                var curMmRow = rows[currentSelectedStep];
+                if (!isMixedMode() && curMmRow && isRowMarkerPlaced(curMmRow)) {
+                    for (var vn2 = 0; vn2 < rows.length; vn2++) {
+                        if (vn2 === currentSelectedStep) continue;
+                        var mx1 = rows[vn2].querySelector(".step-marker-x");
+                        var my1 = rows[vn2].querySelector(".step-marker-y");
+                        var mx2 = rows[vn2].querySelector(".step-marker-x2");
+                        var my2 = rows[vn2].querySelector(".step-marker-y2");
+                        if (!mx1 || !my1 || !mx1.value || !my1.value) continue;
+                        var mpx1 = rect.left + parseFloat(mx1.value) / 100 * rect.width;
+                        var mpy1 = rect.top + parseFloat(my1.value) / 100 * rect.height;
+                        if (Math.hypot(event.clientX - mpx1, event.clientY - mpy1) <= 18 || Math.hypot(event.clientX - mpx1, event.clientY - (mpy1 - 13)) <= 18) {
                             selectMmInplace(vn2);
                             renderMmMarkers();
                             renderGenMarkers();
                             return;
+                        }
+                        if (mx2 && my2 && mx2.value && my2.value) {
+                            var mpx2 = rect.left + parseFloat(mx2.value) / 100 * rect.width;
+                            var mpy2 = rect.top + parseFloat(my2.value) / 100 * rect.height;
+                            if (Math.hypot(event.clientX - mpx2, event.clientY - mpy2) <= 18 || Math.hypot(event.clientX - (mpx1 + mpx2)/2, event.clientY - (mpy1 + mpy2)/2) <= 18) {
+                                selectMmInplace(vn2);
+                                renderMmMarkers();
+                                renderGenMarkers();
+                                return;
+                            }
                         }
                     }
                 }
@@ -3176,8 +3296,9 @@
             var row = mmRow(currentSelectedStep);
             var lbl = row ? row.querySelector(".step-label") : null;
             var isVernier = isVernierMode();
-            var stepType = isVernier ? getStepDimType(lbl ? lbl.value : "", row) : "torque";
-            var defaultPrefix = isVernier ? (stepType === "radius" ? "Radius " : "Distance ") : "Bolt ";
+            var isMixed = isMixedMode();
+            var stepType = (isVernier || isMixed) ? getStepDimType(lbl ? lbl.value : "", row) : "torque";
+            var defaultPrefix = (isMixed && !stepType) ? "Step " : (stepType === "torque" ? "Bolt " : (stepType === "radius" ? "Radius " : "Distance "));
             var text = (lbl && lbl.value.trim()) ? lbl.value.trim() : (defaultPrefix + (currentSelectedStep + 1));
             if (isVernier) {
                 text = text.replace(/^bolt\s*/i, stepType === "radius" ? "Radius " : "Distance ");
@@ -4091,8 +4212,8 @@
             .then(function (created) {
                 appendTemplateToCatalogue(created);
                 addRow(created.templateId, created.name);
+                resetTemplateEditor(true);
                 showAlert("Template '" + created.name + "' (" + created.templateCode + ") successfully registered and added to product components.");
-                if (genTplName) genTplName.value = "";
                 if (onComplete) onComplete();
             })
             .catch(function (err) {
@@ -4106,8 +4227,8 @@
                 if (!currentExistingMatch) return;
                 addRow(currentExistingMatch.templateId, currentExistingMatch.name);
                 if (similarityModal) similarityModal.hide();
+                resetTemplateEditor(true);
                 showAlert("Existing catalogue template '" + currentExistingMatch.name + "' (" + currentExistingMatch.templateCode + ") added to product.");
-                if (genTplName) genTplName.value = "";
             });
         }
 

@@ -436,6 +436,7 @@ public class ReportService : IReportService
         var allSessionIds = unitSessions.Select(s => s.SessionId).ToList();
         var allResults = await _db.SessionResults
             .AsNoTracking()
+            .Include(r => r.Step)
             .Where(r => allSessionIds.Contains(r.SessionId))
             .ToListAsync(ct);
 
@@ -487,12 +488,14 @@ public class ReportService : IReportService
             foreach (var comp in allComponents)
             {
                 var compSessionIds = grp
-                    .Where(s => s.ProductComponent.ComponentName == comp.ComponentName)
+                    .Where(s => s.ProductComponentId == comp.ProductComponentId ||
+                                string.Equals(s.ProductComponent.ComponentName, comp.ComponentName, StringComparison.OrdinalIgnoreCase))
                     .Select(s => s.SessionId)
                     .ToList();
 
                 var latestCompSession = grp
-                    .Where(s => s.ProductComponent.ComponentName == comp.ComponentName)
+                    .Where(s => s.ProductComponentId == comp.ProductComponentId ||
+                                string.Equals(s.ProductComponent.ComponentName, comp.ComponentName, StringComparison.OrdinalIgnoreCase))
                     .OrderByDescending(s => s.SessionId)
                     .FirstOrDefault();
 
@@ -510,11 +513,20 @@ public class ReportService : IReportService
 
                 foreach (var step in compSteps)
                 {
-                    var stepAttempts = compResults
+                    var stepAttempts = unitResults
                         .Where(r => r.StepId == step.TemplateStepId)
                         .OrderBy(r => r.ReceivedAt)
                         .ThenBy(r => r.AttemptNo)
                         .ToList();
+
+                    if (stepAttempts.Count == 0 && compResults.Count > 0)
+                    {
+                        stepAttempts = compResults
+                            .Where(r => r.Step != null && r.Step.SequenceNo == step.SequenceNo)
+                            .OrderBy(r => r.ReceivedAt)
+                            .ThenBy(r => r.AttemptNo)
+                            .ToList();
+                    }
 
                     var latestAttempt = stepAttempts.LastOrDefault();
 
@@ -540,7 +552,7 @@ public class ReportService : IReportService
 
                 compStatuses.Add(new ProductUnitComponentStatusDto
                 {
-                    SessionId = latestCompSession?.SessionId,
+                    SessionId = latestCompSession?.SessionId ?? unitResults.FirstOrDefault(r => compSteps.Any(cs => cs.TemplateStepId == r.StepId))?.SessionId,
                     ComponentName = comp.ComponentName,
                     Version = comp.Template.Version,
                     IsBuilt = isCompBuilt,
@@ -697,10 +709,16 @@ public class ReportService : IReportService
         var session = await _db.Sessions
             .AsNoTracking()
             .Include(s => s.Job)
+                .ThenInclude(j => j.AssemblyLine)
+            .Include(s => s.Job)
                 .ThenInclude(j => j.Product)
             .Include(s => s.ProductComponent)
                 .ThenInclude(pc => pc.Template)
             .Include(s => s.Worker)
+                .ThenInclude(w => w.CurrentAssemblyLine)
+            .Include(s => s.Worker)
+                .ThenInclude(w => w.WorkStation!)
+                    .ThenInclude(ws => ws!.AssemblyLine)
             .Include(s => s.TorqueDevice)
             .Include(s => s.VernierDevice)
             .Include(s => s.Results)
@@ -712,6 +730,25 @@ public class ReportService : IReportService
         if (session == null)
         {
             return null;
+        }
+
+        string fallbackOp = $"{session.Worker.FullName}{(!string.IsNullOrEmpty(session.Worker.EmployeeNo) ? $" ({session.Worker.EmployeeNo})" : "")}";
+        string fallbackStation;
+        if ((session.Worker.CurrentAssemblyLineId == null && session.Worker.WorkStationId == null) ||
+            (session.Job.ScopeSummary?.Contains("Department Mode", StringComparison.OrdinalIgnoreCase) == true))
+        {
+            fallbackStation = "Dept Mode";
+        }
+        else if (session.Worker.WorkStation != null)
+        {
+            var ws = session.Worker.WorkStation;
+            var lineNm = ws.AssemblyLine?.AssemblyName ?? session.Worker.CurrentAssemblyLine?.AssemblyName ?? session.Job.AssemblyLine?.AssemblyName ?? "Assembly Line";
+            var stNm = !string.IsNullOrWhiteSpace(ws.StationName) ? ws.StationName : ws.StationCode;
+            fallbackStation = $"{lineNm} / {stNm}";
+        }
+        else
+        {
+            fallbackStation = session.Worker.CurrentAssemblyLine?.AssemblyName ?? session.Job.AssemblyLine?.AssemblyName ?? "Dept Mode";
         }
 
         var stepDtos = session.Results
@@ -743,7 +780,9 @@ public class ReportService : IReportService
                     r.ReasonCode,
                     r.DeviceSeq,
                     effectiveCapturedAt,
-                    r.ReceivedAt
+                    r.ReceivedAt,
+                    !string.IsNullOrWhiteSpace(r.RecordedOperator) ? r.RecordedOperator : fallbackOp,
+                    !string.IsNullOrWhiteSpace(r.RecordedLineAndStation) ? r.RecordedLineAndStation : fallbackStation
                 );
             })
             .ToList();
@@ -2452,24 +2491,43 @@ public class ReportService : IReportService
             return "Dept Mode";
         }
 
-        // Group by ProductComponentId so each component/template renders as ONE unified table across all sessions/lines
-        var componentSessionGroups = activeSessions
-            .GroupBy(s => s.ProductComponentId)
-            .OrderBy(g => g.Min(s => s.StartTime))
-            .ToList();
-
-        foreach (var compGrp in componentSessionGroups)
+        // Map every result to its owning ProductComponent (matching Step.TemplateId so switching panels/lines never merges distinct components under one header)
+        var resultsByComponent = new Dictionary<int, List<SmartTorque.Core.Entities.SessionResult>>();
+        foreach (var r in allResults)
         {
-            var compSessions = compGrp.OrderBy(s => s.StartTime).ToList();
-            var compSessionIds = compSessions.Select(s => s.SessionId).ToHashSet();
-            var compResults = allResults.Where(r => compSessionIds.Contains(r.SessionId)).OrderBy(r => r.Step.SequenceNo).ThenBy(r => r.AttemptNo).ToList();
-            if (compResults.Count == 0) continue;
+            var sessCompId = r.Session?.ProductComponentId;
+            var ownerComp = allComponents.FirstOrDefault(c => c.ProductComponentId == sessCompId && c.TemplateId == r.Step.TemplateId)
+                ?? allComponents.FirstOrDefault(c => c.TemplateId == r.Step.TemplateId)
+                ?? allComponents.FirstOrDefault(c => c.ProductComponentId == sessCompId)
+                ?? allComponents.FirstOrDefault();
 
-            var primarySess = compSessions.Last();
-            var operatorNames = compSessions
-                .Select(s =>
+            if (ownerComp != null)
+            {
+                if (!resultsByComponent.TryGetValue(ownerComp.ProductComponentId, out var list))
                 {
-                    var w = s.Worker ?? compResults.FirstOrDefault(r => r.SessionId == s.SessionId)?.Session?.Worker;
+                    list = new List<SmartTorque.Core.Entities.SessionResult>();
+                    resultsByComponent[ownerComp.ProductComponentId] = list;
+                }
+                list.Add(r);
+            }
+        }
+
+        foreach (var comp in allComponents)
+        {
+            if (!resultsByComponent.TryGetValue(comp.ProductComponentId, out var rawCompResults) || rawCompResults.Count == 0)
+                continue;
+
+            var compResults = rawCompResults.OrderBy(r => r.Step.SequenceNo).ThenBy(r => r.AttemptNo).ToList();
+            var compSessionIds = compResults.Select(r => r.SessionId).Distinct().ToHashSet();
+            var compSessions = sessions.Where(s => compSessionIds.Contains(s.SessionId)).OrderBy(s => s.StartTime).ToList();
+            var primarySess = compSessions.LastOrDefault() ?? activeSessions.Last();
+
+            var operatorNames = compResults
+                .Select(r =>
+                {
+                    if (!string.IsNullOrWhiteSpace(r.RecordedOperator)) return r.RecordedOperator!;
+                    var s = compSessions.FirstOrDefault(x => x.SessionId == r.SessionId) ?? primarySess;
+                    var w = s.Worker ?? r.Session?.Worker;
                     var fn = w?.FullName ?? "Assembly Operator";
                     var emp = !string.IsNullOrEmpty(w?.EmployeeNo) ? $" ({w.EmployeeNo})" : "";
                     return $"{fn}{emp}";
@@ -2478,8 +2536,13 @@ public class ReportService : IReportService
                 .ToList();
             var operatorName = string.Join(", ", operatorNames);
 
-            var lineStations = compSessions
-                .Select(s => FormatLineAndStation(s, compResults.FirstOrDefault(r => r.SessionId == s.SessionId)))
+            var lineStations = compResults
+                .Select(r =>
+                {
+                    if (!string.IsNullOrWhiteSpace(r.RecordedLineAndStation)) return r.RecordedLineAndStation!;
+                    var s = compSessions.FirstOrDefault(x => x.SessionId == r.SessionId) ?? primarySess;
+                    return FormatLineAndStation(s, r);
+                })
                 .Distinct()
                 .ToList();
             var sessionLineAndStation = string.Join(", ", lineStations);
@@ -2565,20 +2628,31 @@ public class ReportService : IReportService
                     toolName = toolCat;
                 }
 
-                var stepWorker = stepSess.Worker ?? lastResult.Session?.Worker;
-                var stepOpName = stepWorker?.FullName ?? "Assembly Operator";
-                var stepOpEmp = !string.IsNullOrEmpty(stepWorker?.EmployeeNo) ? $" ({stepWorker.EmployeeNo})" : "";
-                var stepOperatorStr = $"{stepOpName}{stepOpEmp}";
-                var stepLineStationStr = FormatLineAndStation(stepSess, lastResult);
+                string stepOperatorStr;
+                if (!string.IsNullOrWhiteSpace(lastResult.RecordedOperator))
+                {
+                    stepOperatorStr = lastResult.RecordedOperator!;
+                }
+                else
+                {
+                    var stepWorker = stepSess.Worker ?? lastResult.Session?.Worker;
+                    var stepOpName = stepWorker?.FullName ?? "Assembly Operator";
+                    var stepOpEmp = !string.IsNullOrEmpty(stepWorker?.EmployeeNo) ? $" ({stepWorker.EmployeeNo})" : "";
+                    stepOperatorStr = $"{stepOpName}{stepOpEmp}";
+                }
+
+                var stepLineStationStr = !string.IsNullOrWhiteSpace(lastResult.RecordedLineAndStation)
+                    ? lastResult.RecordedLineAndStation!
+                    : FormatLineAndStation(stepSess, lastResult);
 
                 recordedStepIds.Add(step.TemplateStepId);
                 sessStepItems.Add((step.SequenceNo, step.Label, toolName, limitsStr, observedStr, prevObservedStr, isReworked, effectiveTime.ToIstString("dd.MM.yy HH:mm:ss"), hasPassed, false, stepOperatorStr, stepLineStationStr));
             }
 
             // Merge any remaining unworked steps of THIS component into the same single table
-            if (primarySess.ProductComponent?.Template?.Steps != null)
+            if (comp.Template?.Steps != null)
             {
-                foreach (var tStep in primarySess.ProductComponent.Template.Steps)
+                foreach (var tStep in comp.Template.Steps)
                 {
                     if (!recordedStepIds.Contains(tStep.TemplateStepId))
                     {
@@ -2594,9 +2668,9 @@ public class ReportService : IReportService
 
             sessionGroups.Add((
                 primarySess.SessionId,
-                primarySess.ProductComponent?.ComponentName ?? "Assembly Component",
-                primarySess.ProductComponent?.Template?.Version ?? 1,
-                primarySess.ProductComponent?.Template?.TemplateCode ?? $"TW-{primarySess.SessionId}",
+                comp.ComponentName ?? "Assembly Component",
+                comp.Template?.Version ?? 1,
+                comp.Template?.TemplateCode ?? $"TW-{primarySess.SessionId}",
                 operatorName,
                 toolStr,
                 timeWindow,
@@ -2606,7 +2680,7 @@ public class ReportService : IReportService
         }
 
         // Only list completely unstarted components in pendingComponents (started components already include their pending rows inline)
-        var startedComponentIds = activeSessions.Select(s => s.ProductComponentId).ToHashSet();
+        var startedComponentIds = resultsByComponent.Keys.ToHashSet();
         var pendingComponents = new List<(string ComponentName, List<TemplateStep> Steps)>();
         foreach (var comp in allComponents)
         {

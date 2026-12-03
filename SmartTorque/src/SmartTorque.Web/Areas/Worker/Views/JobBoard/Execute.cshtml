@@ -1161,6 +1161,7 @@
         var jobId = @Model.JobId;
         var currentJobId = @Model.JobId;
         var currentUnitNo = @Model.UnitNo;
+        var currentComponentId = @Model.CurrentComponent.ProductComponentId;
         var minScale = @minScale;
         var maxScale = @maxScale;
         var targetVal = @(currentStep?.Target ?? 0);
@@ -1300,8 +1301,9 @@
             }
 
             function updateToolConnectionUi() {
-                const isBleConn = !!(window.tohnichiBle && window.tohnichiBle.isConnected);
-                const connected = !isManualToolMode && (isBleConn || isEspNodeOnline);
+                const isBleConn = !!(window.tohnichiBle && window.tohnichiBle.isConnected && (!window.tohnichiBle.device || window.tohnichiBle.device.gatt?.connected));
+                const isBlePairedMode = localStorage.getItem('assembl_ble_paired') === 'true' || @(ViewBag.IsBleSessionActive == true ? "true" : "false");
+                const connected = !isManualToolMode && (isBleConn || (!isBlePairedMode && isEspNodeOnline));
                 const statusEl = document.getElementById("signalr-status");
                 const iconEl = document.getElementById("signalr-icon");
                 const textEl = document.getElementById("signalr-text");
@@ -1337,6 +1339,8 @@
                     }
                 }
             }
+            window.updateToolConnectionUi = updateToolConnectionUi;
+            setInterval(updateToolConnectionUi, 2000);
 
             // Inline Click-to-Type + Enter Submission (STRICTLY for Manual Non-Digital Tools)
             (function initInlineManualEntry() {
@@ -1713,20 +1717,39 @@
                     isAdvancingStep = false;
                     advanceStepTimer = null;
                 }, 750);
-            } else if (res.isStepPassed && !res.nextStepSequence) {
-                // Current panel finished! Look for next incomplete component panel
-                const nextCompBtn = document.querySelector("#assembly-order-tabs button[id^='comp-btn-']");
-                if (nextCompBtn) {
-                    const match = nextCompBtn.id.match(/comp-btn-(\d+)/);
-                    if (match) {
-                        const nextId = parseInt(match[1], 10);
-                        if (nextId !== currentComponentId) {
-                            console.log("[AssemblIQ] Current panel finished. Auto-advancing dynamically to next panel:", nextId);
-                            setTimeout(function () {
-                                switchComponentDynamically(jobId, nextId, currentUnitNo);
-                            }, 800);
-                        }
+            } else if (res.isStepPassed) {
+                // Mark the final step of this panel as Pass in the checklist
+                const curRow = document.getElementById("step-row-" + currentStepSeq);
+                if (curRow) {
+                    curRow.className = "list-group-item d-flex justify-content-between align-items-center gap-2 py-1 px-2";
+                    const badgeContainer = curRow.querySelector("div:last-child");
+                    if (badgeContainer) {
+                        badgeContainer.innerHTML = '<span class="badge bg-success-subtle text-success border border-success-subtle"><i class="bi bi-check-lg me-1"></i>Pass</span>';
                     }
+                }
+                // Look for next incomplete component panel
+                const compBtns = Array.from(document.querySelectorAll("#assembly-order-tabs button[id^='comp-btn-']"));
+                let nextIncompleteId = null;
+                for (const btn of compBtns) {
+                    const m = btn.id.match(/comp-btn-(\d+)/);
+                    if (!m) continue;
+                    const cid = parseInt(m[1], 10);
+                    if (cid !== currentComponentId && !btn.innerHTML.includes('bi-check-circle-fill')) {
+                        nextIncompleteId = cid;
+                        break;
+                    }
+                }
+                if (nextIncompleteId) {
+                    console.log("[AssemblIQ] Current panel finished. Auto-advancing dynamically to next panel:", nextIncompleteId);
+                    setTimeout(function () {
+                        switchComponentDynamically(jobId, nextIncompleteId, currentUnitNo);
+                    }, 800);
+                } else {
+                    setTimeout(function () {
+                        const sumUrl = '/Worker/JobBoard/Summary/' + res.sessionId;
+                        if (window.assemblWorkerShell) window.assemblWorkerShell.loadUrl(sumUrl);
+                        else window.location.href = sumUrl;
+                    }, 1000);
                 }
             }
         }
@@ -2161,6 +2184,7 @@
                 }
 
                 // 1. Update session state variables
+                currentComponentId = productComponentId;
                 sessionId = data.sessionId;
                 currentStepSeq = data.currentStepSequence;
                 targetVal = data.target;
@@ -2407,12 +2431,13 @@
                     statusBadge = '<span class="badge bg-light text-muted border">Pending</span>';
                 }
 
+                const stepUnit = (s.instrument === 'Vernier' || s.instrument === 2) ? 'mm' : 'N·m';
                 html += `
                     <div id="step-row-${s.sequenceNo}" data-instrument="${s.instrument === 'Vernier' || s.instrument === 2 ? 2 : 1}" class="list-group-item d-flex justify-content-between align-items-center gap-2 py-1 px-2 ${rowClass}">
                         <div class="text-truncate" style="line-height: 1.25;">
                             <span class="fw-semibold small">#${s.sequenceNo} ${s.label}</span>
                             <span class="text-muted" style="font-size: 10px;">
-                                ${s.target.toFixed(1)} [${s.lowerLimit.toFixed(1)} - ${s.upperLimit.toFixed(1)}] ${unitSymbol}
+                                ${s.target.toFixed(1)} [${s.lowerLimit.toFixed(1)} - ${s.upperLimit.toFixed(1)}] ${stepUnit}
                                 ${s.attemptCount > 0 ? `<span class="ms-1">(${s.attemptCount} attempt(s))</span>` : ''}
                             </span>
                         </div>
@@ -2693,7 +2718,14 @@
                 return;
             }
 
-            const subInst = getSubmissionInstrumentType();
+            let subInst = getSubmissionInstrumentType();
+            const rUnit = (reading?.unit || '').toLowerCase();
+            const rRaw = (reading?.rawFrame || '');
+            if (rRaw.startsWith('RE,') || rUnit === 'nm' || rUnit === 'n·m' || rUnit.includes('kgf') || rUnit.includes('lbf')) {
+                subInst = 1;
+            } else if (rRaw.startsWith('DT1') || rUnit === 'mm' || rUnit === 'in') {
+                subInst = 2;
+            }
             const activeStepObj = Array.isArray(allSteps)
                 ? allSteps.find(s => (s.SequenceNo !== undefined ? s.SequenceNo : s.sequenceNo) === currentStepSeq)
                 : null;
@@ -2937,10 +2969,12 @@
                     const parsedTorque = torqueId && !isNaN(parseInt(torqueId)) ? parseInt(torqueId) : null;
                     const parsedVernier = vernierId && !isNaN(parseInt(vernierId)) ? parseInt(vernierId) : null;
 
+                    const syncToken = document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
                     const res = await fetch('/Worker/JobBoard/SyncSessionTool', {
                         method: 'POST',
                         headers: {
-                            'Content-Type': 'application/json'
+                            'Content-Type': 'application/json',
+                            'RequestVerificationToken': syncToken
                         },
                         body: JSON.stringify({
                             sessionId: sessionId,
@@ -3539,6 +3573,24 @@
                         localStorage.removeItem('assembl_station_vernier_id');
                         localStorage.removeItem('assembl_station_vernier_name');
                         localStorage.setItem('assembl_station_tool_type', isVernier ? 'vernier' : 'torque');
+                    }
+
+                    if (window.assemblWorkerShell) {
+                        e.preventDefault();
+                        const submitBtn = cockpitToolForm.querySelector('button[type="submit"]');
+                        if (submitBtn) submitBtn.disabled = true;
+                        fetch(cockpitToolForm.action, {
+                            method: 'POST',
+                            body: new FormData(cockpitToolForm),
+                            headers: { 'X-Assembl-Shell': '1' }
+                        }).then(res => {
+                            bootstrap.Modal.getInstance(cockpitToolModal)?.hide();
+                            const targetUrl = res.url || window.location.href;
+                            window.assemblWorkerShell.loadUrl(targetUrl, false);
+                        }).catch(() => {
+                            if (submitBtn) submitBtn.disabled = false;
+                            cockpitToolForm.submit();
+                        });
                     }
                 });
             }

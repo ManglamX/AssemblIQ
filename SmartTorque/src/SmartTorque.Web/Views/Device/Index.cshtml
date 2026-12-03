@@ -694,7 +694,8 @@
                         </div>
                         <div class="col-md-5">
                             <label class="form-label small fw-bold">Reading Value Location <span class="text-danger">*</span></label>
-                            <input type="text" name="ValueField" id="protoValueField" class="form-control form-control-sm font-monospace" required placeholder="e.g. 2 (CSV) or 8-13 (FixedPos)" oninput="renderImaginaryFrame()" />
+                            <input type="text" name="ValueField" id="protoValueField" class="form-control form-control-sm font-monospace" required placeholder="e.g. 2 (0-based CSV) or 8-13 (FixedPos)" oninput="renderImaginaryFrame()" />
+                            <div class="form-text" style="font-size: 0.7rem;">CSV uses 0-based index (e.g. <code>2</code> in <code>RE,001,+025.0,nm,...</code>).</div>
                         </div>
 
                         <!-- Important Optional Locations -->

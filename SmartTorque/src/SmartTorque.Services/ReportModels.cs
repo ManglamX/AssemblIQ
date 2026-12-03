@@ -100,7 +100,9 @@ public record SessionStepResultDto(
     string? ReasonCode,
     long? DeviceSeq,
     DateTime CapturedAt,
-    DateTime ReceivedAt
+    DateTime ReceivedAt,
+    string? StepOperator = null,
+    string? StepLineAndStation = null
 );
 
 public record TraceabilityReportDto(

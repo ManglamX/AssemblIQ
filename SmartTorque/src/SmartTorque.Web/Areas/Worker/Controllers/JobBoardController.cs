@@ -1090,6 +1090,7 @@ public class JobBoardController : Controller
         {
             // Clear any previous manual/station tool override when pairing directly via Web Bluetooth
             _workerStationTools.TryRemove(workerId, out _);
+            _workerBleActive[workerId] = true;
         }
 
         var dbPairTorqueId = (torqueDeviceId.HasValue && torqueDeviceId.Value > 0) ? torqueDeviceId : null;
@@ -1098,7 +1099,7 @@ public class JobBoardController : Controller
 
         TempData["Success"] = "Hardware tool paired successfully.";
 
-        return RedirectToAction(nameof(Execute), new { id = jobId, unitNo = unitNo ?? 1 });
+        return RedirectToAction(nameof(Execute), new { id = jobId, unitNo = unitNo ?? 1, isBleConnected = isBleConnected ? true : (bool?)null });
 
     }
 
@@ -1211,7 +1212,8 @@ public class JobBoardController : Controller
                 }
             }
 
-            if (!torqueDeviceId.HasValue && !vernierDeviceId.HasValue && !_workerStationTools.ContainsKey(workerId))
+            bool bleActive = isBleConnected || (_workerBleActive.TryGetValue(workerId, out var b) && b);
+            if (!torqueDeviceId.HasValue && !vernierDeviceId.HasValue && !_workerStationTools.ContainsKey(workerId) && !bleActive)
             {
                 TempData["Error"] = "Please connect an active hardware tool before starting the job.";
                 return RedirectToAction(nameof(Index));
@@ -1223,13 +1225,15 @@ public class JobBoardController : Controller
             {
                 activeDevId = cachedTool.TorqueDeviceId ?? cachedTool.VernierDeviceId;
             }
+            if (!activeDevId.HasValue && bleActive)
+            {
+                activeDevId = -3;
+            }
             if (!activeDevId.HasValue)
             {
                 TempData["Error"] = "Please connect an active hardware tool before starting the job.";
                 return RedirectToAction(nameof(Index));
             }
-
-            bool bleActive = isBleConnected || (_workerBleActive.TryGetValue(workerId, out var b) && b);
             var (available, equippedDev, availErr) = await CheckDeviceAvailabilityAsync(activeDevId.Value, bleActive);
             if (!available)
             {
@@ -1833,9 +1837,9 @@ public class JobBoardController : Controller
     public async Task<IActionResult> SubmitReading([FromBody] ProcessReadingCommand command)
 
     {
+        var currentUserId = _userManager.GetUserId(User);
         if (command.SessionId.HasValue && !User.IsInRole("Admin"))
         {
-            var currentUserId = _userManager.GetUserId(User);
             var ownsSession = await _db.Sessions
                 .AsNoTracking()
                 .AnyAsync(s => s.SessionId == command.SessionId.Value && s.WorkerId == currentUserId);
@@ -1851,6 +1855,11 @@ public class JobBoardController : Controller
             {
                 return Json(new { success = false, message = "Reading rejected: Operator is outside the Execution Cockpit." });
             }
+        }
+
+        if (!string.IsNullOrWhiteSpace(currentUserId) && string.IsNullOrWhiteSpace(command.OperatorWorkerId))
+        {
+            command = command with { OperatorWorkerId = currentUserId };
         }
 
         var result = await _sessionService.ProcessReadingAsync(command);
