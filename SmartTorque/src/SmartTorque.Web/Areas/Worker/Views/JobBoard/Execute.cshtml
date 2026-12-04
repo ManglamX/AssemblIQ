@@ -1340,7 +1340,8 @@
                 }
             }
             window.updateToolConnectionUi = updateToolConnectionUi;
-            setInterval(updateToolConnectionUi, 2000);
+            if (window.cockpitToolUiInterval) clearInterval(window.cockpitToolUiInterval);
+            window.cockpitToolUiInterval = setInterval(updateToolConnectionUi, 2000);
 
             // Inline Click-to-Type + Enter Submission (STRICTLY for Manual Non-Digital Tools)
             (function initInlineManualEntry() {
@@ -2960,10 +2961,23 @@
 
         async function syncStationToolWithCockpit() {
             try {
-                const torqueId = localStorage.getItem('assembl_station_torque_id') || localStorage.getItem('assembl_sticky_torque_id') || localStorage.getItem('assembl_active_ble_id');
+                const serverHasTorque = @(Model.TorqueDeviceName != null ? "true" : "false");
+                const serverHasVernier = @(Model.VernierDeviceName != null ? "true" : "false");
+                if (serverHasTorque || serverHasVernier) {
+                    // Server already has an active paired tool for this session; do not let stale localStorage overwrite it
+                    return;
+                }
+
+                const preferredType = localStorage.getItem('assembl_station_tool_type');
+                let torqueId = localStorage.getItem('assembl_station_torque_id') || (preferredType !== 'vernier' ? (localStorage.getItem('assembl_sticky_torque_id') || localStorage.getItem('assembl_active_ble_id')) : null);
                 const torqueName = localStorage.getItem('assembl_station_torque_name') || localStorage.getItem('assembl_active_ble_tool') || localStorage.getItem('assembl_active_ble_serial');
-                const vernierId = localStorage.getItem('assembl_station_vernier_id') || localStorage.getItem('assembl_sticky_vernier_id');
+                let vernierId = localStorage.getItem('assembl_station_vernier_id') || (preferredType === 'vernier' ? localStorage.getItem('assembl_sticky_vernier_id') : null);
                 const vernierName = localStorage.getItem('assembl_station_vernier_name');
+
+                if (torqueId && vernierId) {
+                    if (preferredType === 'vernier') torqueId = null;
+                    else vernierId = null;
+                }
 
                 if (torqueId || vernierId) {
                     const parsedTorque = torqueId && !isNaN(parseInt(torqueId)) ? parseInt(torqueId) : null;
@@ -3533,7 +3547,9 @@
                         return false;
                     }
                     if (execTorqueSelect && execTorqueSelect.value) {
-                        if (parseInt(execTorqueSelect.value, 10) < 0) {
+                        const bleName = (window.tohnichiBle && window.tohnichiBle.device?.name || '').toUpperCase();
+                        const bleIsVernier = bleName.includes('VERNIER') || bleName.includes('CALIPER') || bleName.includes('MITUTOYO') || bleName.includes('UWAVE') || bleName.includes('U-WAVE');
+                        if (parseInt(execTorqueSelect.value, 10) < 0 || bleIsVernier) {
                             if (window.tohnichiBle && window.tohnichiBle.isConnected) window.tohnichiBle.disconnect(true);
                             localStorage.removeItem('assembl_active_ble_tool');
                             localStorage.removeItem('assembl_active_ble_serial');
@@ -3548,8 +3564,12 @@
                         localStorage.setItem('assembl_sticky_torque_id', execTorqueSelect.value);
                         localStorage.removeItem('assembl_station_vernier_id');
                         localStorage.removeItem('assembl_station_vernier_name');
+                        localStorage.removeItem('assembl_station_vernier_trans');
+                        localStorage.removeItem('assembl_sticky_vernier_id');
                     } else if (execVernierSelect && execVernierSelect.value) {
-                        if (parseInt(execVernierSelect.value, 10) < 0) {
+                        const bleName = (window.tohnichiBle && window.tohnichiBle.device?.name || '').toUpperCase();
+                        const bleIsVernier = bleName.includes('VERNIER') || bleName.includes('CALIPER') || bleName.includes('MITUTOYO') || bleName.includes('UWAVE') || bleName.includes('U-WAVE');
+                        if (parseInt(execVernierSelect.value, 10) < 0 || !bleIsVernier) {
                             if (window.tohnichiBle && window.tohnichiBle.isConnected) window.tohnichiBle.disconnect(true);
                             localStorage.removeItem('assembl_active_ble_tool');
                             localStorage.removeItem('assembl_active_ble_serial');
@@ -3564,6 +3584,8 @@
                         localStorage.setItem('assembl_sticky_vernier_id', execVernierSelect.value);
                         localStorage.removeItem('assembl_station_torque_id');
                         localStorage.removeItem('assembl_station_torque_name');
+                        localStorage.removeItem('assembl_station_torque_trans');
+                        localStorage.removeItem('assembl_sticky_torque_id');
                     } else if (isBle) {
                         const devName = window.tohnichiBle.device?.name || localStorage.getItem('assembl_active_ble_tool') || 'Bluetooth Tool';
                         const upper = devName.toUpperCase();
@@ -3577,6 +3599,7 @@
 
                     if (window.assemblWorkerShell) {
                         e.preventDefault();
+                        e.stopPropagation();
                         const submitBtn = cockpitToolForm.querySelector('button[type="submit"]');
                         if (submitBtn) submitBtn.disabled = true;
                         fetch(cockpitToolForm.action, {

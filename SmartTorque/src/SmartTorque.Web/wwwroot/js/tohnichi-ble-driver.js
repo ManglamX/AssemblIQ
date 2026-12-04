@@ -485,13 +485,13 @@ var TohnichiBleDriver = window.TohnichiBleDriver || class TohnichiBleDriver {
             if (trimmed) this.parseAndEmitFrame(trimmed, dataView, this.activeProtocol);
         }
 
-        // If a device sends frames without CR/LF, flush after 80ms
+        // If a device sends frames without CR/LF, flush after 250ms (allows slow 20-byte tablet BLE MTU chunks to reassemble)
         if (this._rxBuffer.trim()) {
             this._rxFlushTimer = setTimeout(() => {
                 const leftover = this._rxBuffer.trim();
                 this._rxBuffer = '';
                 if (leftover) this.parseAndEmitFrame(leftover, dataView, this.activeProtocol);
-            }, 80);
+            }, 250);
         }
     }
 
@@ -512,6 +512,29 @@ var TohnichiBleDriver = window.TohnichiBleDriver || class TohnichiBleDriver {
     }
 
     parseAndEmitFrame(trimmed, dataView, protocol) {
+        // Explicit Tohnichi DF-1/DF-3 guard: never let a generic/vernier protocol misparse RE,<seq>,<torque>,...
+        if (trimmed.startsWith("RE,")) {
+            const parts = trimmed.split(',');
+            if (parts.length >= 7) {
+                const tVal = parseFloat(parts[2]);
+                if (!isNaN(tVal)) {
+                    this.emitReading({
+                        rawFrame: trimmed,
+                        counter: parseInt(parts[1], 10) || 1,
+                        torque: tVal,
+                        unit: parts[3] || 'nm',
+                        angle: parseFloat(parts[4]) || 0,
+                        angleUnit: parts[5] || 'deg',
+                        judgment: parts[6] || '',
+                        toolSerial: parts[7] || this.toolSerial || "CEM3-BLE",
+                        isDoubleTightening: (parts[6] || '').includes("D"),
+                        isPass: parts[6] === "OO"
+                    });
+                }
+            }
+            return;
+        }
+
         // If another protocol with the same ServiceUuid explicitly matches this frame's FrameStartFilter (e.g. DT1), prefer it
         if (trimmed && this.protocols && this.protocols.length > 0) {
             const exactStartMatch = this.protocols.find(p =>

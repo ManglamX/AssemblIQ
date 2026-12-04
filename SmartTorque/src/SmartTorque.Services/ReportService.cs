@@ -519,15 +519,6 @@ public class ReportService : IReportService
                         .ThenBy(r => r.AttemptNo)
                         .ToList();
 
-                    if (stepAttempts.Count == 0 && compResults.Count > 0)
-                    {
-                        stepAttempts = compResults
-                            .Where(r => r.Step != null && r.Step.SequenceNo == step.SequenceNo)
-                            .OrderBy(r => r.ReceivedAt)
-                            .ThenBy(r => r.AttemptNo)
-                            .ToList();
-                    }
-
                     var latestAttempt = stepAttempts.LastOrDefault();
 
                     if (latestAttempt != null)
