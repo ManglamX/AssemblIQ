@@ -1,5 +1,4 @@
 using System.IO.Compression;
-using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.EntityFrameworkCore;
 
@@ -112,14 +111,6 @@ try
     {
         app.UseDeveloperExceptionPage();
     }
-
-    var forwardedOptions = new ForwardedHeadersOptions
-    {
-        ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost
-    };
-    forwardedOptions.KnownNetworks.Clear();
-    forwardedOptions.KnownProxies.Clear();
-    app.UseForwardedHeaders(forwardedOptions);
 
     app.UseSerilogRequestLogging();
 
