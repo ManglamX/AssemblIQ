@@ -38,7 +38,7 @@ public class DeviceHeartbeatWatchdogService : BackgroundService
         {
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(30), stoppingToken);
+                await Task.Delay(TimeSpan.FromSeconds(10), stoppingToken);
                 await CheckActiveSessionsAsync(stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -66,6 +66,51 @@ public class DeviceHeartbeatWatchdogService : BackgroundService
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Failed to check end-of-day held jobs in watchdog.");
+        }
+
+        // Auto-hold any InProgress session with no activity for 30+ seconds (even if tablet is turned off)
+        var inactivityCutoff = DateTime.UtcNow.AddSeconds(-30);
+        try
+        {
+            var sessionService = scope.ServiceProvider.GetRequiredService<SmartTorque.Services.ISessionService>();
+            var inProgressSessions = await db.Sessions
+                .AsNoTracking()
+                .Where(s => s.Status == SessionStatus.InProgress)
+                .Select(s => new
+                {
+                    s.SessionId,
+                    s.StartTime,
+                    LastResultAt = db.SessionResults
+                        .Where(r => r.SessionId == s.SessionId)
+                        .Max(r => (DateTime?)r.ReceivedAt),
+                    LastWindowAt = db.SessionActivityWindows
+                        .Where(w => w.SessionId == s.SessionId)
+                        .Max(w => (DateTime?)w.WindowStart)
+                })
+                .ToListAsync(ct);
+
+            foreach (var s in inProgressSessions)
+            {
+                var lastActivity = s.StartTime;
+                if (s.LastResultAt.HasValue && s.LastResultAt.Value > lastActivity) lastActivity = s.LastResultAt.Value;
+                if (s.LastWindowAt.HasValue && s.LastWindowAt.Value > lastActivity) lastActivity = s.LastWindowAt.Value;
+
+                if (lastActivity < inactivityCutoff)
+                {
+                    await sessionService.HoldSessionAsync(s.SessionId, "Auto-Hold: 30s inactivity", ct);
+                    await _hubContext.Clients.Group($"session-{s.SessionId}").SendAsync("SessionHoldChanged", new
+                    {
+                        sessionId = s.SessionId,
+                        isOnHold = true,
+                        reason = "Auto-Hold: 30s inactivity"
+                    }, ct);
+                    _logger.LogInformation("Auto-held Session #{SessionId} due to 30s inactivity (Last activity: {LastActivity}).", s.SessionId, lastActivity);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to auto-hold inactive sessions in watchdog.");
         }
 
         var cutoff = DateTime.UtcNow.AddSeconds(-30);

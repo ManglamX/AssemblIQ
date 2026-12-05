@@ -1437,7 +1437,7 @@ else
             const isBleConnected = !!(window.tohnichiBle && window.tohnichiBle.isConnected);
 
             if (equipped) {
-                if (equipped.type === 'ble') {
+                if (equipped.type === 'ble' || localStorage.getItem('assembl_ble_paired') === 'true') {
                     if (isBleConnected) {
                         banner.style.background = 'linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%)';
                         banner.style.borderLeft = '5px solid #16a34a';
@@ -1500,15 +1500,7 @@ else
                                     console.warn("Connect tool error:", err);
                                     showToastAlert("Bluetooth error: " + (err?.message || err), "danger");
                                     btnEquip.disabled = false;
-                                    if (window.tohnichiBle) {
-                window.tohnichiBle.onStatusChange = updateStationToolBanner;
-                if (localStorage.getItem('assembl_ble_paired') === 'true' && !window.tohnichiBle.isConnected) {
-                    window.tohnichiBle.autoReconnect().then(ok => {
-                        if (ok) updateStationToolBanner();
-                    });
-                }
-            }
-            updateStationToolBanner();
+                                    updateStationToolBanner();
                                 }
                             };
                         }
@@ -2029,14 +2021,13 @@ else
                 localStorage.setItem('assembl_station_torque_name', toolName);
                 localStorage.setItem('assembl_station_tool_type', 'ble');
                 if (window.tohnichiBle) {
-                window.tohnichiBle.onStatusChange = updateStationToolBanner;
-                if (localStorage.getItem('assembl_ble_paired') === 'true' && !window.tohnichiBle.isConnected) {
-                    window.tohnichiBle.autoReconnect().then(ok => {
-                        if (ok) updateStationToolBanner();
-                    });
+                    window.tohnichiBle.onStatusChange = function () {
+                        syncModalBleUiState();
+                        updateStationToolBanner();
+                    };
                 }
-            }
-            updateStationToolBanner();
+                syncModalBleUiState();
+                updateStationToolBanner();
 
                 // Deselect vernier caliper (rule: only one instrument at a time)
                 if (vernierSelect) vernierSelect.value = "";
@@ -2999,6 +2990,16 @@ else
         }
 
         document.addEventListener('DOMContentLoaded', function () {
+            if (window.tohnichiBle) {
+                const prevOnStatus = window.tohnichiBle.onStatusChange;
+                window.tohnichiBle.onStatusChange = function (status, level) {
+                    if (typeof prevOnStatus === 'function' && prevOnStatus !== updateStationToolBanner) {
+                        try { prevOnStatus(status, level); } catch (e) { }
+                    }
+                    updateStationToolBanner();
+                    if (typeof syncModalBleUiState === 'function') syncModalBleUiState();
+                };
+            }
             // Station Hardware Tool Initialization (Shift-Wide Common Pairing)
             // Manual-mode selections (-1 / -2) are client-only and must survive tab/filter reloads.
             const storedStationTorqueId = localStorage.getItem('assembl_station_torque_id');

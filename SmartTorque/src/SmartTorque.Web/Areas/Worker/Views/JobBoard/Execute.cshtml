@@ -1294,9 +1294,11 @@
             let isEspNodeOnline = @(ViewBag.IsEquippedToolOnline is bool bOn && bOn ? "true" : "false");
             const isManualToolMode = @(isManualToolMode ? "true" : "false");
 
+            const isBleEquippedTool = @((ViewBag.EquippedToolName as string ?? "").Contains("BLE", StringComparison.OrdinalIgnoreCase) || (ViewBag.EquippedToolName as string ?? "").Contains("CEM3", StringComparison.OrdinalIgnoreCase) || (ViewBag.EquippedToolName as string ?? "").Contains("U-WAVE", StringComparison.OrdinalIgnoreCase) ? "true" : "false");
             function hasValidHardwareConnection() {
                 if (isManualToolMode) return false;
                 const isBleConn = !!(window.tohnichiBle && window.tohnichiBle.isConnected);
+                if (isBleEquippedTool) return isBleConn;
                 return isBleConn || isEspNodeOnline;
             }
 
@@ -2003,14 +2005,17 @@
                 }
                 btn.title = "Wrench Connected. Click to Disconnect";
 
-                const readingLabel = document.getElementById("live-reading-label");
-                if (readingLabel) {
-                    readingLabel.textContent = `Live Reading (${name} • Bluetooth Direct)`;
-                }
+                const toolModalOpen = document.getElementById("pairCockpitToolModal")?.classList.contains("show");
+                if (!toolModalOpen) {
+                    const readingLabel = document.getElementById("live-reading-label");
+                    if (readingLabel) {
+                        readingLabel.textContent = `Live Reading (${name} • Bluetooth Direct)`;
+                    }
 
-                const toolBadge = document.querySelector('.badge.bg-dark.font-monospace');
-                if (toolBadge) {
-                    toolBadge.textContent = name;
+                    const toolBadge = document.querySelector('.badge.bg-dark.font-monospace');
+                    if (toolBadge) {
+                        toolBadge.textContent = name;
+                    }
                 }
             } else if (msg === "Connecting..." || (window.tohnichiBle && window.tohnichiBle._isReconnecting)) {
                 if (btnText) btnText.innerHTML = `<span class="spinner-border spinner-border-sm me-1" role="status"></span>Connecting ${savedName ? savedName : 'Wrench'}...`;
@@ -2040,6 +2045,7 @@
                 }
                 btn.title = "Connect Tohnichi CEM3-G-BT over Bluetooth";
             }
+            if (typeof updateHardwareConnectionUI === 'function') updateHardwareConnectionUI();
 
             // Always sync cockpit connection indicator & Manual Entry visibility
             if (typeof updateToolConnectionUi === 'function') {
@@ -2917,7 +2923,10 @@
         async function initCockpitBle() {
             if (!window.tohnichiBle) return;
 
-            window.tohnichiBle.onStatusChange = updateBleButtonUI;
+            window.tohnichiBle.onStatusChange = function (msg, variant) {
+                updateBleButtonUI(msg, variant);
+                if (typeof updateToolConnectionUi === 'function') updateToolConnectionUi();
+            };
             window.tohnichiBle.onReadingReceived = async function (reading) {
                 console.log("[AssemblIQ Execution] BLE Reading Received:", reading);
                 await processIncomingWrenchReading(reading);
@@ -2925,6 +2934,7 @@
             window.tohnichiBle.onConnected = async function () {
                 console.log("[AssemblIQ Execution] BLE Connected callback fired.");
                 updateBleButtonUI("Connected", "success");
+                if (typeof updateToolConnectionUi === 'function') updateToolConnectionUi();
                 if (upperLimit > 0 && lowerLimit > 0) {
                     console.log(`[AssemblIQ Execution] Auto-syncing step limits to wrench: Lo=${lowerLimit}, Hi=${upperLimit}`);
                     await window.tohnichiBle.syncTorqueLimits(upperLimit, lowerLimit);
@@ -3466,10 +3476,6 @@
                         execVernierSelect.value = '';
                         setExecPairCalAlert(execVernierSelect, "pairExecVernierCalAlert");
                     }
-                    if (this.value && parseInt(this.value, 10) < 0 && window.tohnichiBle && window.tohnichiBle.isConnected) {
-                        window.tohnichiBle.disconnect(true);
-                        if (typeof updateBleButtonUI === 'function') updateBleButtonUI("Disconnected", "secondary");
-                    }
                     setExecPairCalAlert(this, "pairExecTorqueCalAlert");
                 });
             }
@@ -3479,10 +3485,6 @@
                     if (this.value && execTorqueSelect) {
                         execTorqueSelect.value = '';
                         setExecPairCalAlert(execTorqueSelect, "pairExecTorqueCalAlert");
-                    }
-                    if (this.value && parseInt(this.value, 10) < 0 && window.tohnichiBle && window.tohnichiBle.isConnected) {
-                        window.tohnichiBle.disconnect(true);
-                        if (typeof updateBleButtonUI === 'function') updateBleButtonUI("Disconnected", "secondary");
                     }
                     setExecPairCalAlert(this, "pairExecVernierCalAlert");
                 });

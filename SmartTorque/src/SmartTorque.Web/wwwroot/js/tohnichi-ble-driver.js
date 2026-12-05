@@ -126,7 +126,7 @@ var TohnichiBleDriver = window.TohnichiBleDriver || class TohnichiBleDriver {
 
             // IMPORTANT: Do NOT await before requestDevice() or the browser drops the user-gesture activation!
             const prefixSet = new Set(['CEM3', 'Tohnichi', 'ESP', 'esp', 'AssemblIQ', 'Vernier', 'Caliper', 'Mitutoyo', 'U-WAVE']);
-            const serviceSet = new Set([this.SERVICE_UUID]);
+            const serviceSet = new Set([this.SERVICE_UUID, '0000ffe0-0000-1000-8000-00805f9b34fb']);
             for (const p of this.protocols) {
                 if (p.serviceUuid) serviceSet.add(p.serviceUuid.toLowerCase());
                 if (p.deviceNamePrefixes) {
@@ -449,13 +449,21 @@ var TohnichiBleDriver = window.TohnichiBleDriver || class TohnichiBleDriver {
             } catch (e) { /* try next protocol */ }
         }
 
-        // Fallback to built-in Tohnichi DF-3 UUIDs
+        // Fallback to built-in Tohnichi DF-3 UUIDs, then built-in Mitutoyo U-WAVE Vernier UUIDs
         this.activeProtocol = null;
-        const service = await server.getPrimaryService(this.SERVICE_UUID);
-        const txChar = await service.getCharacteristic(this.TX_CHAR_UUID);
-        let rxChar = null;
-        try { rxChar = await service.getCharacteristic(this.RX_CHAR_UUID); } catch (e) { }
-        return { service, txChar, rxChar };
+        try {
+            const service = await server.getPrimaryService(this.SERVICE_UUID);
+            const txChar = await service.getCharacteristic(this.TX_CHAR_UUID);
+            let rxChar = null;
+            try { rxChar = await service.getCharacteristic(this.RX_CHAR_UUID); } catch (e) { }
+            return { service, txChar, rxChar };
+        } catch (tohnichiErr) {
+            const service = await server.getPrimaryService('0000ffe0-0000-1000-8000-00805f9b34fb');
+            const txChar = await service.getCharacteristic('0000ffe1-0000-1000-8000-00805f9b34fb');
+            let rxChar = null;
+            try { rxChar = await service.getCharacteristic('0000ffe2-0000-1000-8000-00805f9b34fb'); } catch (e) { }
+            return { service, txChar, rxChar };
+        }
     }
 
     /**
